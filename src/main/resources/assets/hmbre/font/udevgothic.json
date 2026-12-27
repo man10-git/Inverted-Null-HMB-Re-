@@ -1,0 +1,10 @@
+{
+  "providers": [
+    {
+      "type": "ttf",
+      "file": "hmbre:udevgothic35nflg-italic.ttf",
+      "size": 11,
+      "oversample": 6
+    }
+  ]
+}

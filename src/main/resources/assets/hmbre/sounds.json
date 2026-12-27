@@ -1,0 +1,5 @@
+{
+  "music.null_emerge": { "sounds": [ { "name": "hmbre:music/null_emerge", "stream": true } ] },
+  "music.null_fight1": { "sounds": [ { "name": "hmbre:music/null_fight1", "stream": true } ] },
+  "music.null_fight2": { "sounds": [ { "name": "hmbre:music/null_fight2", "stream": true } ] }
+}

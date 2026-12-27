@@ -1,0 +1,9 @@
+{
+  "vertex": "hmbre:null_fullscreen",
+  "fragment": "hmbre:null_blur",
+  "attributes": ["Position"],
+  "samplers": [{"name": "DiffuseSampler"}],
+  "uniforms": [
+    {"name": "Dir", "type": "float", "count": 2, "values": [0.001, 0]}
+  ]
+}

@@ -1,0 +1,12 @@
+{
+  "vertex": "hmbre:null_pit",
+  "fragment": "hmbre:null_pit",
+  "attributes": ["Position", "Color", "UV0"],
+  "samplers": [],
+  "uniforms": [
+    {"name": "ModelViewMat", "type": "matrix4x4", "count": 16, "values": [1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1]},
+    {"name": "ProjMat", "type": "matrix4x4", "count": 16, "values": [1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1]},
+    {"name": "GameTime", "type": "float", "count": 1, "values": [0]},
+    {"name": "GlowMode", "type": "float", "count": 1, "values": [0]}
+  ]
+}

@@ -1,0 +1,26 @@
+Inverted Null (HMB-Re)
+Copyright (c) 2026 man10. All Rights Reserved.
+
+This license applies to everything in this project (the source code, textures,
+models, sounds, texts and the built jar), except the third-party font listed
+below.
+
+You may download the mod from its official pages, and install and play it.
+
+No permission is granted to copy, modify, or distribute this work, in whole or
+in part, without explicit permission from the author.
+
+THE WORK IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND. THE AUTHOR IS NOT
+LIABLE FOR ANY DAMAGE ARISING FROM ITS USE.
+
+
+Third-party font (not covered by the license above)
+---------------------------------------------------
+
+UDEV Gothic 35NFLG Italic (udevgothic35nflg-italic.ttf)
+Copyright (c) 2022 Yuko OTAWARA. with Reserved Font Name "UDEV Gothic"
+
+This font is licensed under the SIL Open Font License, Version 1.1, and remains
+under that license. The full text and the copyright notices of its source fonts
+are in src/main/resources/assets/hmbre/font/udevgothic-license.txt
+(assets/hmbre/font/udevgothic-license.txt inside the jar).

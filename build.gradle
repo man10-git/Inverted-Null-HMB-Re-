@@ -1,0 +1,67 @@
+plugins {
+    id 'eclipse'
+    id 'idea'
+    id 'net.minecraftforge.gradle' version '[6.0,6.2)'
+}
+
+version = '1.0.0'
+group = 'com.hmbre'
+archivesBaseName = 'hmb-1.20.1'
+
+java.toolchain.languageVersion = JavaLanguageVersion.of(17)
+
+tasks.withType(JavaCompile).configureEach {
+    options.encoding = 'UTF-8'
+}
+
+minecraft {
+    mappings channel: mapping_channel, version: mapping_version
+
+    accessTransformer = file('src/main/resources/META-INF/accesstransformer.cfg')
+
+    runs {
+        client {
+            workingDirectory project.file('run')
+            mods { hmbre { source sourceSets.main } }
+        }
+        server {
+            workingDirectory project.file('run-server')
+            args '--nogui'
+            mods { hmbre { source sourceSets.main } }
+        }
+    }
+}
+
+repositories {
+    mavenCentral()
+}
+
+dependencies {
+    minecraft "net.minecraftforge:forge:${minecraft_version}-${forge_version}"
+
+    // Phase 2b: ModLauncher サービス層（UnRemoveNeutralizer / HmbBootstrapService）用。
+    // 実行時は FML/modlauncher 側がこれらを提供するため compileOnly で十分。
+    compileOnly 'cpw.mods:modlauncher:10.0.9'
+    compileOnly 'net.minecraftforge:forgespi:7.0.1'
+    compileOnly 'org.ow2.asm:asm-tree:9.5'
+}
+
+tasks.named('jar', Jar).configure {
+    manifest {
+        attributes([
+                'Specification-Title'     : 'hmbre',
+                'Specification-Vendor'    : 'hmbre',
+                'Specification-Version'   : '1',
+                'Implementation-Title'    : project.name,
+                'Implementation-Version'  : project.jar.archiveVersion,
+                'Implementation-Vendor'   : 'hmbre',
+                // L6: the same jar doubles as a JVM agent. Attach with:
+                //   -javaagent:mods/hmb-1.20.1-1.0.0.jar
+                'Premain-Class'           : 'com.hmbre.agent.HmbAgent',
+                'Agent-Class'             : 'com.hmbre.agent.HmbAgent',
+                'Can-Retransform-Classes' : 'true',
+                'Can-Redefine-Classes'    : 'true'
+        ])
+    }
+    finalizedBy 'reobfJar'
+}

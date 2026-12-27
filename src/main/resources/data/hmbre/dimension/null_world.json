@@ -1,0 +1,17 @@
+{
+  "type": "hmbre:null_world",
+  "generator": {
+    "type": "minecraft:flat",
+    "settings": {
+      "biome": "minecraft:the_void",
+      "features": false,
+      "lakes": false,
+      "layers": [
+        {"block": "minecraft:bedrock", "height": 1},
+        {"block": "minecraft:black_concrete", "height": 62},
+        {"block": "minecraft:gray_concrete", "height": 1}
+      ],
+      "structure_overrides": []
+    }
+  }
+}
