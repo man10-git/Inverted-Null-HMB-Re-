@@ -2,6 +2,8 @@
 
 A mod for Minecraft 1.20.1 / Forge 47. Install it on both the client and the server.
 
+[CurseForge](https://www.curseforge.com/minecraft/mc-mods/inverted-null)
+
 ## Contents
 
 - **Inverted Null** — a boss that treats every living thing around it as an enemy. Ordinary attacks do not get through. It answers illegitimate ones, such as `/kill` or being removed, with a *force attack*, which erases every creature nearby except players. Mobs of other mods that were erased this way do not appear again until the game is restarted.
