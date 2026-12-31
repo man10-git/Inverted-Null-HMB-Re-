@@ -31,13 +31,18 @@ public final class FirewallNotices {
         boolean right;
     }
 
-    private static final Map<UUID, List<Notice>> NOTICES = new HashMap<>();
+    private static final long NOTICES_AT =
+            com.hmbre.agent.Vault.Cell.<Map<UUID, List<Notice>>>lay(new HashMap<UUID, List<Notice>>());
+
+    private static com.hmbre.agent.Vault.Cell<Map<UUID, List<Notice>>> NOTICES() {
+        return new com.hmbre.agent.Vault.Cell<>(NOTICES_AT);
+    }
 
     static {
         NullFx.registerEmitter(new NullFx.Emitter() {
             @Override
             public boolean active() {
-                return !NOTICES.isEmpty();
+                return !NOTICES().get().isEmpty();
             }
 
             @Override
@@ -59,7 +64,7 @@ public final class FirewallNotices {
             return;
         }
         float now = now();
-        List<Notice> list = NOTICES.computeIfAbsent(player, k -> new ArrayList<>());
+        List<Notice> list = NOTICES().get().computeIfAbsent(player, k -> new ArrayList<>());
         for (FirewallNoticePacket.Line line : lines) {
             Notice notice = null;
             for (Notice n : list) {
@@ -103,11 +108,11 @@ public final class FirewallNotices {
 
     static void tick(Minecraft mc) {
         if (mc.level == null) {
-            NOTICES.clear();
+            NOTICES().get().clear();
             return;
         }
         float now = now();
-        NOTICES.values().removeIf(list -> {
+        NOTICES().get().values().removeIf(list -> {
             list.removeIf(n -> now - n.lastAt >= LIFE || now < n.shownAt - 1.0F);
             return list.isEmpty();
         });
@@ -122,7 +127,7 @@ public final class FirewallNotices {
         org.joml.Vector3f left = mc.gameRenderer.getMainCamera().getLeftVector();
         Vec3 side = new Vec3(-left.x, -left.y, -left.z);
         for (AbstractClientPlayer player : mc.level.players()) {
-            List<Notice> list = NOTICES.get(player.getUUID());
+            List<Notice> list = NOTICES().get().get(player.getUUID());
             if (list == null || FirewallClientEffects.hidden(player.getUUID())) {
                 continue;
             }

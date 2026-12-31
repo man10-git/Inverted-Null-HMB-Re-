@@ -1,7 +1,5 @@
 package com.hmbre.defense;
 
-import com.hmbre.item.FirewallItem;
-import com.hmbre.item.OverrideSword;
 import com.hmbre.util.LoadedClasses;
 import com.hmbre.util.RawReflect;
 import net.minecraft.core.NonNullList;
@@ -53,9 +51,7 @@ public final class KeptItems {
     }
 
     private static boolean kept(ItemStack stack) {
-        return !stack.isEmpty()
-                && (stack.getItem() instanceof FirewallItem || stack.getItem() instanceof OverrideSword)
-                && !com.hmbre.item.RelicLock.isLocked(stack);
+        return KeptStack.is(stack);
     }
 
     /** What an inventory keeps its stacks in. */
@@ -93,6 +89,9 @@ public final class KeptItems {
 
         private ItemStack read(int i) {
             ItemStack now = in.get(i);
+            if (kept(now) && !KeptStack.own(now)) {
+                now = own(i, now);
+            }
             Record r = records.isEmpty() || looking || !(owner instanceof ServerPlayer sp) || !sp.server.isSameThread() ? null : records.get(i);
             if (r != null && (now != r.stack || rawItem(now) != r.was.getItem())) {
                 look(i, ticking != null); // changed since: whoever asks is to get the right one
@@ -101,13 +100,22 @@ public final class KeptItems {
             return now;
         }
 
+        /** Puts one that answers for itself in the place of an ordinary one. */
+        private ItemStack own(int i, ItemStack now) {
+            ItemStack kept = KeptStack.of(now);
+            in.set(i, kept);
+            records.computeIfPresent(i, (k, r) -> r.stack == now ? new Record(kept, r.was) : r);
+            return kept;
+        }
+
         @Override
         public int size() {
             return in.size();
         }
 
         @Override
-        public ItemStack set(int i, ItemStack now) {
+        public ItemStack set(int i, ItemStack given) {
+            ItemStack now = KeptStack.of(given);
             boolean inTick = Thread.currentThread() == (owner.level().isClientSide ? clientTicking : ticking);
             if (inTick && !looking && records.containsKey(i)) {
                 look(i, true); // emptied first and then cleared: it was there
@@ -159,6 +167,9 @@ public final class KeptItems {
             looking = true;
             try {
                 ItemStack now = in.get(i);
+                if (kept(now) && !KeptStack.own(now)) {
+                    now = own(i, now);
+                }
                 Record r = records.get(i);
                 if (kept(now)) {
                     if (r == null || r.stack != now || !ItemStack.matches(r.was, now)) {
@@ -189,24 +200,8 @@ public final class KeptItems {
 
     private record Record(ItemStack stack, ItemStack was) {}
 
-    private static final Field ITEM = item();
-
-    private static Field item() {
-        for (Field f : RawReflect.fields(ItemStack.class)) {
-            if (f.getType() == net.minecraft.world.item.Item.class && !Modifier.isStatic(f.getModifiers())) {
-                RawReflect.open(f);
-                return f;
-            }
-        }
-        return null;
-    }
-
     private static Object rawItem(ItemStack stack) {
-        try {
-            return ITEM.get(stack);
-        } catch (Throwable t) {
-            return null;
-        }
+        return KeptStack.raw(stack);
     }
 
     private static boolean dying(Player player) {
@@ -217,6 +212,13 @@ public final class KeptItems {
     /** An ordinary death takes everything along. */
     private static boolean protects(Player player) {
         return player instanceof ServerPlayer sp && DefenseManager.get(sp) != null || !player.isDeadOrDying() && !player.isRemoved();
+    }
+
+    /** A mod does this of its own accord: no command, and nothing the player's client asked for. */
+    static boolean pushedByAMod() {
+        return otherMod() && STACK.walk(s -> s.noneMatch(f ->
+                f.getDeclaringClass() == net.minecraft.commands.Commands.class
+                        || f.getDeclaringClass() == net.minecraft.server.network.ServerGamePacketListenerImpl.class));
     }
 
     private static boolean otherMod() {
@@ -262,11 +264,33 @@ public final class KeptItems {
         }
     }
 
+    /** What lies in the menu that is open, and what the mouse holds. */
+    private static void own(Player player) {
+        net.minecraft.world.inventory.AbstractContainerMenu menu = player.containerMenu;
+        if (menu == null) {
+            return;
+        }
+        ItemStack carried = menu.getCarried();
+        if (KeptStack.of(carried) != carried) {
+            menu.setCarried(KeptStack.of(carried));
+        }
+        for (Slot slot : menu.slots) {
+            if (slot.container instanceof Inventory) {
+                continue;
+            }
+            ItemStack in = slot.getItem();
+            if (KeptStack.of(in) != in) {
+                slot.set(KeptStack.of(in));
+            }
+        }
+    }
+
     /** The world starts to tick. */
     static void begin(MinecraftServer server) {
         ticking = null;
         for (ServerPlayer player : server.getPlayerList().getPlayers()) {
             guard(player);
+            own(player);
             look(player);
         }
         ticking = Thread.currentThread();
@@ -296,6 +320,7 @@ public final class KeptItems {
      * server says come outside of that, so whatever empties a stack in between is a mod.
      */
     public static void clientTicks(Player player) {
+        own(player);
         clientTicking = clientThread = Thread.currentThread();
         clientGuarded(player, g -> {
             g.records.clear();

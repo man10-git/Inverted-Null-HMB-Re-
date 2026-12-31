@@ -121,7 +121,13 @@ public final class NullWorld {
     }
 
     /** Ticks each player has stood on a rift that would not let them through. */
-    private static final java.util.Map<java.util.UUID, Integer> STUCK = new java.util.HashMap<>();
+    private static final long STUCK_AT =
+            com.hmbre.agent.Vault.Cell.<java.util.Map<java.util.UUID, Integer>>lay(new java.util.HashMap<java.util.UUID, Integer>());
+
+    private static com.hmbre.agent.Vault.Cell<java.util.Map<java.util.UUID, Integer>> STUCK() {
+        return new com.hmbre.agent.Vault.Cell<>(STUCK_AT);
+    }
+
     private static final int STUCK_TICKS = 10;
 
     /**
@@ -130,13 +136,13 @@ public final class NullWorld {
      */
     private static boolean stuckOver(ServerPlayer sp) {
         if (sp.noPhysics) {
-            STUCK.remove(sp.getUUID());
+            STUCK().get().remove(sp.getUUID());
             return false;
         }
-        if (STUCK.merge(sp.getUUID(), 1, Integer::sum) < STUCK_TICKS) {
+        if (STUCK().get().merge(sp.getUUID(), 1, Integer::sum) < STUCK_TICKS) {
             return false;
         }
-        STUCK.remove(sp.getUUID());
+        STUCK().get().remove(sp.getUUID());
         return true;
     }
 
@@ -159,7 +165,7 @@ public final class NullWorld {
             return;
         }
         if (h == null) {
-            STUCK.remove(sp.getUUID());
+            STUCK().get().remove(sp.getUUID());
         }
         if (isNullWorld(sp.level())) {
             tickInside(sp);
@@ -179,6 +185,7 @@ public final class NullWorld {
     public record Hole(BlockPos origin, double surface, boolean exit) {}
 
     /** Armed return rifts as the client knows them (sector ids); set by the client packet handler. */
+    @com.hmbre.agent.Firm
     public static volatile long[] clientArmed = new long[0];
 
     /**

@@ -14,22 +14,28 @@ import java.util.UUID;
 
 /** Twelve independent spring motions, with organic movement even while the player is stationary. */
 final class FirewallMotion {
-    private static final Map<UUID, State> STATES = new HashMap<>();
+    private static final long STATES_AT =
+            com.hmbre.agent.Vault.Cell.<Map<UUID, State>>lay(new HashMap<UUID, State>());
+
+    private static com.hmbre.agent.Vault.Cell<Map<UUID, State>> STATES() {
+        return new com.hmbre.agent.Vault.Cell<>(STATES_AT);
+    }
+
     private static final State EMPTY = new State();
     static final UUID PREVIEW_ID = new UUID(0x4649524557414C4CL, 0x5052455649455721L);
 
     static State sample(UUID playerId) {
-        return STATES.getOrDefault(playerId, EMPTY);
+        return STATES().get().getOrDefault(playerId, EMPTY);
     }
 
     static void tick(Minecraft minecraft) {
         if (minecraft.level == null) {
-            STATES.clear();
+            STATES().get().clear();
             return;
         }
         float time = minecraft.level.getGameTime();
         // a stationary wearer for the inventory preview
-        State preview = STATES.computeIfAbsent(PREVIEW_ID, ignored -> new State());
+        State preview = STATES().get().computeIfAbsent(PREVIEW_ID, ignored -> new State());
         if (!preview.initialized) {
             // a standing wearer: the 12 small cores sit in their idle circle from the start
             // (otherwise they all stay stacked at the anchor, hidden behind the main core)
@@ -43,10 +49,10 @@ final class FirewallMotion {
         for (AbstractClientPlayer player : minecraft.level.players()) {
             UUID id = player.getUUID();
             if (!player.getItemBySlot(EquipmentSlot.CHEST).is(HmbItems.FIREWALL.get())) {
-                STATES.remove(id);
+                STATES().get().remove(id);
                 continue;
             }
-            State state = STATES.computeIfAbsent(id, ignored -> new State());
+            State state = STATES().get().computeIfAbsent(id, ignored -> new State());
             double x = player.getX();
             double y = player.getY();
             double z = player.getZ();

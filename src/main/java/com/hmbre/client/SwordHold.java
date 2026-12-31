@@ -2,6 +2,8 @@ package com.hmbre.client;
 
 import com.hmbre.defense.KeptItems;
 import com.hmbre.item.OverrideSword;
+import com.hmbre.network.ModPackets;
+import com.hmbre.network.SwordPacket;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.world.InteractionHand;
@@ -18,12 +20,28 @@ public final class SwordHold {
 
     public static void begin() {
         held = true;
+        LocalPlayer player = Minecraft.getInstance().player;
+        if (player != null) {
+            ModPackets.CHANNEL.sendToServer(new SwordPacket(player.getUsedItemHand(), true));
+        }
     }
 
     /** Let go of: the server learns what is to be seen here. */
     public static void end() {
         held = false;
         SeenBodies.tell();
+        LocalPlayer player = Minecraft.getInstance().player;
+        if (player != null) {
+            ModPackets.CHANNEL.sendToServer(new SwordPacket(player.getUsedItemHand(), false));
+        }
+    }
+
+    /** The wielder types a command. Only one of two plain words: "name end". */
+    public static void say(String command) {
+        LocalPlayer player = Minecraft.getInstance().player;
+        if (player != null && command.matches("[\\w:.+-]+ [a-zA-Z]+")) {
+            player.connection.sendCommand(command);
+        }
     }
 
     static void tick(Minecraft mc) {

@@ -54,6 +54,7 @@ public final class NullTitle {
         if (mc.level == null || mc.options.hideGui) {
             return;
         }
+        NullFx.barOfItsOwn(event.getGuiGraphics());
         float partial = event.getPartialTick();
         InvertedNullEntity e = NullFx.nearestNull();
         float t = since(e, partial);

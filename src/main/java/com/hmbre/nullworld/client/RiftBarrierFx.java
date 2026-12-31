@@ -28,8 +28,12 @@ public final class RiftBarrierFx {
     private static final double REACH = 1.35D;
     private static final double CELL = 0.5D;
 
-    private static final java.util.concurrent.atomic.AtomicReference<InvertedNullEntity> RIFT =
-            new java.util.concurrent.atomic.AtomicReference<>();
+    private static final long RIFT_AT = com.hmbre.agent.Vault.Cell.<InvertedNullEntity>lay(null);
+
+    private static com.hmbre.agent.Vault.Cell<InvertedNullEntity> RIFT() {
+        return new com.hmbre.agent.Vault.Cell<>(RIFT_AT);
+    }
+
     private static float fade;
 
     private RiftBarrierFx() {}
@@ -54,12 +58,12 @@ public final class RiftBarrierFx {
             }
         }
         if (found != null) {
-            RIFT.set(found);
+            RIFT().set(found);
             fade = Math.min(1.0F, fade + 0.25F);
         } else {
             fade = Math.max(0.0F, fade - 0.12F);
             if (fade <= 0.0F) {
-                RIFT.set(null);
+                RIFT().set(null);
             }
         }
     }
@@ -75,12 +79,12 @@ public final class RiftBarrierFx {
     static final NullFx.Emitter EMITTER = new NullFx.Emitter() {
         @Override
         public boolean active() {
-            return RIFT.get() != null && fade > 0.0F;
+            return RIFT().get() != null && fade > 0.0F;
         }
 
         @Override
         public void drawVfx(Vec3 cam, float partial, boolean glow) {
-            InvertedNullEntity n = RIFT.get();
+            InvertedNullEntity n = RIFT().get();
             Minecraft mc = Minecraft.getInstance();
             if (n == null || mc.player == null) {
                 return;

@@ -1,6 +1,12 @@
 package com.hmbre.client.firewall;
 
 import com.hmbre.HmbRe;
+import com.hmbre.guise.Guise;
+import com.hmbre.guise.SideLayer;
+import net.minecraft.client.model.PlayerModel;
+import net.minecraft.client.player.AbstractClientPlayer;
+import net.minecraft.client.renderer.entity.RenderLayerParent;
+import net.minecraft.client.renderer.entity.layers.RenderLayer;
 import com.mojang.blaze3d.vertex.DefaultVertexFormat;
 import net.minecraft.client.renderer.ShaderInstance;
 import net.minecraft.client.renderer.entity.player.PlayerRenderer;
@@ -25,13 +31,26 @@ public final class FirewallClient {
         event.registerLayerDefinition(FIREWALL_LAYER, FirewallAccessoryModel::createBodyLayer);
     }
 
+    private static java.lang.invoke.MethodHandle layers;
+
     @SubscribeEvent
+    @SuppressWarnings("unchecked")
     public static void addLayers(EntityRenderersEvent.AddLayers event) {
         for (String skin : event.getSkins()) {
             PlayerRenderer renderer = event.getSkin(skin);
             if (renderer != null) {
-                renderer.addLayer(new FirewallBackLayer(renderer,
-                        event.getEntityModels().bakeLayer(FIREWALL_LAYER)));
+                RenderLayer<AbstractClientPlayer, PlayerModel<AbstractClientPlayer>> back = new FirewallBackLayer(
+                        renderer, event.getEntityModels().bakeLayer(FIREWALL_LAYER));
+                try {
+                    if (layers == null) {
+                        layers = Guise.maker(SideLayer.class, RenderLayer.class, "SideLayer",
+                                RenderLayerParent.class, RenderLayer.class);
+                    }
+                    back = (RenderLayer<AbstractClientPlayer, PlayerModel<AbstractClientPlayer>>)
+                            layers.invoke((RenderLayerParent<?, ?>) renderer, (RenderLayer<?, ?>) back);
+                } catch (Throwable t) {
+                }
+                renderer.addLayer(back);
             }
         }
     }

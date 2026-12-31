@@ -86,6 +86,7 @@ public final class CommonEvents {
     public static void onLevelTick(TickEvent.LevelTickEvent event) {
         if (!(event.level instanceof ServerLevel lvl)) return;
         if (event.phase == TickEvent.Phase.START) {
+            com.hmbre.verify.Statics.keep();
             // Un-poison our dummies before vanilla walks the entity tick list: a body whose
             // removalReason was written directly by a killer would otherwise be skipped for the
             // tick and mistaken for a deleted dummy (kill/revive churn).
@@ -154,12 +155,38 @@ public final class CommonEvents {
         com.hmbre.verify.BodilessBosses.tick();
     }
 
+    /** A mod is asked for something: the sword is to know of it before there is anything to be struck. */
+    @SubscribeEvent(priority = net.minecraftforge.eventbus.api.EventPriority.HIGHEST)
+    public static void onCommand(net.minecraftforge.event.CommandEvent event) {
+        var parsed = event.getParseResults().getContext();
+        for (var c = parsed; c != null; c = c.getChild()) {
+            if (c.getCommand() != null) {
+                com.hmbre.verify.Seams.called(parsed.getSource().getServer(), c.getCommand().getClass());
+            }
+        }
+    }
+
+    @SubscribeEvent(priority = net.minecraftforge.eventbus.api.EventPriority.HIGHEST)
+    public static void onItemUsed(net.minecraftforge.event.entity.player.PlayerInteractEvent.RightClickItem event) {
+        if (event.getEntity() instanceof net.minecraft.server.level.ServerPlayer by) {
+            com.hmbre.verify.Seams.called(by.server, event.getItemStack().getItem().getClass());
+        }
+    }
+
+    @SubscribeEvent(priority = net.minecraftforge.eventbus.api.EventPriority.HIGHEST)
+    public static void onItemUsedOnBlock(net.minecraftforge.event.entity.player.PlayerInteractEvent.RightClickBlock event) {
+        if (event.getEntity() instanceof net.minecraft.server.level.ServerPlayer by) {
+            com.hmbre.verify.Seams.called(by.server, event.getItemStack().getItem().getClass());
+        }
+    }
+
     /** The server's own tick list does not go through the event bus. */
     @SubscribeEvent
     public static void onServerStarted(net.minecraftforge.event.server.ServerStartedEvent event) {
         com.hmbre.agent.AutoAttacher.attachLast();
-        event.getServer().addTickable(EventAnchor::verify);
+        event.getServer().addTickable(com.hmbre.guise.Guise.plain(Runnable.class, EventAnchor::verify));
         com.hmbre.nullboss.NullWatch.start(event.getServer());
+        com.hmbre.verify.Seams.onServerStarted(event.getServer());
     }
 
     /** Last word: a body the ledger brings back may not be turned away by another handler. */
@@ -171,6 +198,12 @@ public final class CommonEvents {
                 && !KillEngine.isErasedType(mob)) {
             event.setCanceled(false);
         }
+    }
+
+    @SubscribeEvent(priority = net.minecraftforge.eventbus.api.EventPriority.LOWEST)
+    public static void onServerStopping(net.minecraftforge.event.server.ServerStoppingEvent event) {
+        com.hmbre.verify.Seams.onServerStopping();
+        com.hmbre.verify.GenericSparringMob.bringIn(event.getServer());
     }
 
     @SubscribeEvent

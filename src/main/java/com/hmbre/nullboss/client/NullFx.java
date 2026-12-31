@@ -50,20 +50,40 @@ import java.util.Set;
 @Mod.EventBusSubscriber(modid = HmbRe.MODID, value = Dist.CLIENT)
 public final class NullFx {
 
-    private static final Map<Integer, float[]> PHASE_VIS = new HashMap<>();
-    private static final List<float[]> IMPACTS = new ArrayList<>();
+    private static final long PHASE_VIS_AT =
+            com.hmbre.agent.Vault.Cell.<Map<Integer, float[]>>lay(new HashMap<Integer, float[]>());
+
+    private static com.hmbre.agent.Vault.Cell<Map<Integer, float[]>> PHASE_VIS() {
+        return new com.hmbre.agent.Vault.Cell<>(PHASE_VIS_AT);
+    }
+
+    private static final long IMPACTS_AT =
+            com.hmbre.agent.Vault.Cell.<List<float[]>>lay(new ArrayList<float[]>());
+
+    private static com.hmbre.agent.Vault.Cell<List<float[]>> IMPACTS() {
+        return new com.hmbre.agent.Vault.Cell<>(IMPACTS_AT);
+    }
+
     private static final MultiBufferSource.BufferSource GLOW_BUFFERS =
             MultiBufferSource.immediate(new BufferBuilder(1 << 17));
 
-    private static final java.util.concurrent.atomic.AtomicReference<InvertedNullEntity> ACTIVE =
-            new java.util.concurrent.atomic.AtomicReference<>();
+    private static final long ACTIVE_AT = com.hmbre.agent.Vault.Cell.<InvertedNullEntity>lay(null);
+
+    private static com.hmbre.agent.Vault.Cell<InvertedNullEntity> ACTIVE() {
+        return new com.hmbre.agent.Vault.Cell<>(ACTIVE_AT);
+    }
 
     /** The Null the client effects currently follow (nearest), or null. */
     public static InvertedNullEntity nearestNull() {
-        return ACTIVE.get();
+        return ACTIVE().get();
     }
     /** Copy on write: other mods take "dead" entities out of any list they find, on their own threads. */
-    private static final com.hmbre.verify.Roll<InvertedNullEntity> ALL = new com.hmbre.verify.Roll<>();
+    private static final long ALL_AT = com.hmbre.verify.Roll.lay();
+
+    private static com.hmbre.verify.Roll<InvertedNullEntity> ALL() {
+        return new com.hmbre.verify.Roll<>(ALL_AT);
+    }
+
     private static float shake;
     private static float screenGlitch;
     private static long ticks;
@@ -100,9 +120,9 @@ public final class NullFx {
     private static final int MAX_IMPACTS = 8;
 
     private static void pushImpact(Vec3 p, float life, int kind) {
-        IMPACTS.add(new float[]{(float) p.x, (float) p.y, (float) p.z, ticks, life, kind});
-        while (IMPACTS.size() > MAX_IMPACTS) {
-            IMPACTS.remove(0);
+        IMPACTS().get().add(new float[]{(float) p.x, (float) p.y, (float) p.z, ticks, life, kind});
+        while (IMPACTS().get().size() > MAX_IMPACTS) {
+            IMPACTS().get().remove(0);
         }
     }
 
@@ -125,10 +145,11 @@ public final class NullFx {
 
     /** True while the cyber sky or the OVERRIDE space replaces the real one: vanilla clouds are hidden. */
     public static boolean hidesClouds() {
+        hmbguard.Guardian.flush();
         if (linger > 0 || com.hmbre.override.client.OverrideFx.hidesClouds()) {
             return true;
         }
-        InvertedNullEntity e = ACTIVE.get();
+        InvertedNullEntity e = ACTIVE().get();
         if (e == null) {
             return false;
         }
@@ -141,7 +162,7 @@ public final class NullFx {
 
     /** Smoothed phase (0..4) used by every visual so colors and states blend. */
     public static float phaseVis(InvertedNullEntity e, float partial) {
-        float[] v = PHASE_VIS.get(e.getId());
+        float[] v = PHASE_VIS().get().get(e.getId());
         if (v == null) {
             return e.getPhase();
         }
@@ -150,6 +171,7 @@ public final class NullFx {
 
     // ---------------------------------------------------------------- palette
 
+    @com.hmbre.verify.Loose
     private static final float[][] ACC = {
             {0.92F, 0.95F, 1.00F}, {0.62F, 0.84F, 1.00F}, {0.15F, 0.95F, 1.00F}, {1.00F, 0.18F, 0.86F}, {0.82F, 0.04F, 0.38F}};
     private static final float[][] ACC2 = {
@@ -181,8 +203,8 @@ public final class NullFx {
     }
 
     private static void updateRainbow(float partial) {
-        if (ACTIVE.get() != null) {
-            rainbowNow = ACTIVE.get().rainbow();
+        if (ACTIVE().get() != null) {
+            rainbowNow = ACTIVE().get().rainbow();
         } else if (linger <= 0) {
             rainbowNow = false;
         }
@@ -210,6 +232,7 @@ public final class NullFx {
         }
     }
 
+    @com.hmbre.agent.Firm
     public static Controller controller;
     private static final float[] DOM_ACC = {0.16F, 1.0F, 0.42F};
     private static final float[] DOM_ACC2 = {0.6F, 1.0F, 0.75F};
@@ -290,15 +313,15 @@ public final class NullFx {
             return;
         }
         ticks++;
-        ALL.clear();
+        ALL().clear();
         Set<Integer> alive = new HashSet<>();
         Vec3 cam = mc.gameRenderer.getMainCamera().getPosition();
         InvertedNullEntity best = null;
         double bestD = 200.0 * 200.0;
         for (InvertedNullEntity n : NullPresence.tick(mc.level)) {
             if (alive.add(n.getId())) {
-                ALL.add(n);
-                float[] pv = PHASE_VIS.computeIfAbsent(n.getId(), k -> new float[]{n.getPhase(), n.getPhase()});
+                ALL().add(n);
+                float[] pv = PHASE_VIS().get().computeIfAbsent(n.getId(), k -> new float[]{n.getPhase(), n.getPhase()});
                 pv[0] = pv[1];
                 float target = n.getPhase();
                 pv[1] += Mth.clamp(target - pv[1], -0.04F, 0.04F);
@@ -312,19 +335,20 @@ public final class NullFx {
                 }
             }
         }
-        PHASE_VIS.keySet().removeIf(id -> !alive.contains(id));
+        PHASE_VIS().get().keySet().removeIf(id -> !alive.contains(id));
         InvertedNullRenderer.prune(alive);
         NullVfx.pruneRifts(alive);
 
-        if (best == null && ACTIVE.get() != null && ACTIVE.get().getState() != NullState.EMERGE
-                && ACTIVE.get().getState() != NullState.DYING) {
+        if (best == null && ACTIVE().get() != null && ACTIVE().get().getState() != NullState.EMERGE
+                && ACTIVE().get().getState() != NullState.DYING) {
             // lost the boss without a full death sequence: let the space recede
             linger = 30;
-            lingerOrigin = ACTIVE.get().getOrigin();
-            lingerPhase = phaseVisRaw(ACTIVE.get());
+            lingerOrigin = ACTIVE().get().getOrigin();
+            lingerPhase = phaseVisRaw(ACTIVE().get());
         }
-        ACTIVE.set(best);
-        if (ACTIVE.get() != null) {
+        ACTIVE().set(best);
+        barless = best != null && best.getState() == NullState.FIGHT && !recent(barNanos) ? barless + 1 : 0;
+        if (ACTIVE().get() != null) {
             linger = 0;
         } else if (linger > 0) {
             linger--;
@@ -334,19 +358,19 @@ public final class NullFx {
         NullAnalysisFx.tick();
         shake *= 0.84F;
         screenGlitch *= 0.82F;
-        IMPACTS.removeIf(i -> ticks - i[3] > i[4]);
+        IMPACTS().get().removeIf(i -> ticks - i[3] > i[4]);
     }
 
     private static float phaseVisRaw(InvertedNullEntity e) {
-        float[] v = PHASE_VIS.get(e.getId());
+        float[] v = PHASE_VIS().get().get(e.getId());
         return v == null ? e.getPhase() : v[1];
     }
 
     private static void reset() {
-        ACTIVE.set(null);
-        ALL.clear();
-        PHASE_VIS.clear();
-        IMPACTS.clear();
+        ACTIVE().set(null);
+        ALL().clear();
+        PHASE_VIS().get().clear();
+        IMPACTS().get().clear();
         NullParticles.clear();
         NullAnalysisFx.clear();
         linger = 0;
@@ -397,7 +421,7 @@ public final class NullFx {
 
     private static Cyber cyber(float partial) {
         Cyber c = new Cyber();
-        InvertedNullEntity e = ACTIVE.get();
+        InvertedNullEntity e = ACTIVE().get();
         if (e == null && linger <= 0 && com.hmbre.nullworld.client.NullWorldClient.inNullWorld()) {
             return nullWorldCyber();
         }
@@ -484,6 +508,7 @@ public final class NullFx {
             try {
                 beforeEntities(event);
             } catch (Throwable t) {
+                NullDraw.brokenOff("pre-entity pass", t);
             }
         } else if (stage == RenderLevelStageEvent.Stage.AFTER_ENTITIES) {
             waterReady = false;
@@ -494,6 +519,7 @@ public final class NullFx {
                     NullPost.main().bindWrite(false);
                     waterReady = true;
                 } catch (Throwable t) {
+                    NullDraw.brokenOff("depth snapshot", t);
                 }
             }
         } else if (stage == RenderLevelStageEvent.Stage.AFTER_TRANSLUCENT_BLOCKS) {
@@ -501,12 +527,14 @@ public final class NullFx {
                 try {
                     waterPass(event);
                 } catch (Throwable t) {
+                    NullDraw.brokenOff("water pass", t);
                 }
             }
         } else if (stage == RenderLevelStageEvent.Stage.AFTER_LEVEL) {
             try {
                 afterLevel(event);
             } catch (Throwable t) {
+                NullDraw.brokenOff("post pass", t);
             }
             InvertedNullRenderer.frameIndex++;
         }
@@ -533,7 +561,7 @@ public final class NullFx {
         mv.pushPose();
         mv.setIdentity();
         RenderSystem.applyModelViewMatrix();
-        for (InvertedNullEntity e : ALL) {
+        for (InvertedNullEntity e : ALL()) {
             float pv = phaseVis(e, partial);
             NullVfx.renderPit(e, partial, VIEW, cam, accent(pv), false);
         }
@@ -567,7 +595,7 @@ public final class NullFx {
     private static boolean waterReady;
 
     private static boolean anyWaterEmitter() {
-        for (Emitter em : EMITTERS) {
+        for (Emitter em : EMITTERS().get()) {
             if (em.active() && em.wantsWater()) {
                 return true;
             }
@@ -594,13 +622,14 @@ public final class NullFx {
                 s.safeGetUniform("WaterMode").set(0.0F);
             }
         }
-        for (Emitter em : EMITTERS) {
+        for (Emitter em : EMITTERS().get()) {
             if (!em.active() || !em.wantsWater()) {
                 continue;
             }
             try {
                 em.afterTranslucent(cam, partial, main);
             } catch (Throwable t) {
+                NullDraw.brokenOff("emitter water pass", t);
             }
             main.bindWrite(false);
         }
@@ -664,16 +693,21 @@ public final class NullFx {
         }
     }
 
-    private static final List<Emitter> EMITTERS = new ArrayList<>();
+    private static final long EMITTERS_AT =
+            com.hmbre.agent.Vault.Cell.<List<Emitter>>lay(new ArrayList<Emitter>());
+
+    private static com.hmbre.agent.Vault.Cell<List<Emitter>> EMITTERS() {
+        return new com.hmbre.agent.Vault.Cell<>(EMITTERS_AT);
+    }
 
     public static void registerEmitter(Emitter emitter) {
-        if (!EMITTERS.contains(emitter)) {
-            EMITTERS.add(emitter);
+        if (!EMITTERS().get().contains(emitter)) {
+            EMITTERS().get().add(emitter);
         }
     }
 
     private static boolean anyEmitter() {
-        for (Emitter em : EMITTERS) {
+        for (Emitter em : EMITTERS().get()) {
             if (em.active()) {
                 return true;
             }
@@ -703,11 +737,11 @@ public final class NullFx {
     }
 
     private static void runEmittersBeforeEntities(Vec3 cam, float partial) {
-        if (EMITTERS.isEmpty() || !NullShaders.ready()) {
+        if (EMITTERS().get().isEmpty() || !NullShaders.ready()) {
             return;
         }
         RenderTarget main = NullPost.main();
-        for (Emitter em : EMITTERS) {
+        for (Emitter em : EMITTERS().get()) {
             if (!em.active()) {
                 continue;
             }
@@ -715,6 +749,7 @@ public final class NullFx {
                 NullPost.ensure();
                 em.beforeEntities(cam, partial, main);
             } catch (Throwable t) {
+                NullDraw.brokenOff("emitter pre-entity pass", t);
             }
             main.bindWrite(false);
         }
@@ -754,8 +789,8 @@ public final class NullFx {
         // impacts: w = kind * 2 + age
         for (int i = 0; i < MAX_IMPACTS; i++) {
             String name = "Impact" + i;
-            if (i < IMPACTS.size()) {
-                float[] im = IMPACTS.get(i);
+            if (i < IMPACTS().get().size()) {
+                float[] im = IMPACTS().get().get(i);
                 float age = Mth.clamp((ticks - im[3] + partial) / im[4], 0.001F, 0.999F);
                 s.safeGetUniform(name).set(im[0] - o.getX(), im[1] - o.getY(), im[2] - o.getZ(), im[5] * 2.0F + age);
             } else {
@@ -764,9 +799,9 @@ public final class NullFx {
         }
         // the space within ~3 blocks of Null is visibly broken
         float[] nullPos = {0, 0, 0, 0};
-        if (ACTIVE.get() != null && (ACTIVE.get().getState() == NullState.FIGHT || ACTIVE.get().getState() == NullState.DYING
-                || (ACTIVE.get().getState() == NullState.CORRUPT && ACTIVE.get().stateTime(partial) >= NullState.CO_REVEAL))) {
-            InvertedNullEntity n = ACTIVE.get();
+        if (ACTIVE().get() != null && (ACTIVE().get().getState() == NullState.FIGHT || ACTIVE().get().getState() == NullState.DYING
+                || (ACTIVE().get().getState() == NullState.CORRUPT && ACTIVE().get().stateTime(partial) >= NullState.CO_REVEAL))) {
+            InvertedNullEntity n = ACTIVE().get();
             float k = n.getState() == NullState.FIGHT ? 0.75F + 0.08F * c.phase : 0.8F;
             nullPos = new float[]{(float) (Mth.lerp(partial, n.xo, n.getX()) - o.getX()),
                     (float) (Mth.lerp(partial, n.yo, n.getY()) - o.getY()),
@@ -782,7 +817,7 @@ public final class NullFx {
         float[] grid = {0, 0, NullAttack.GRID_CELL, 0};
         float[] mask = {0, 0, 0, 0};
         float[] mask2 = {0, 0, 0, 0};
-        InvertedNullEntity e = ACTIVE.get();
+        InvertedNullEntity e = ACTIVE().get();
         // simultaneous attacks are always of different kinds, so each kind has one set of inputs
         for (int slot = 0; e != null && e.getState() == NullState.FIGHT && slot < e.attackSlots(); slot++) {
             e.selectSlot(slot);
@@ -864,7 +899,7 @@ public final class NullFx {
     }
 
     private static void afterLevel(RenderLevelStageEvent event) {
-        boolean any = ALL.size() > 0 || linger > 0 || anyEmitter() || NullParticles.count() > 0
+        boolean any = ALL().size() > 0 || linger > 0 || anyEmitter() || NullParticles.count() > 0
                 || com.hmbre.nullworld.client.NullWorldClient.inNullWorld();
         if (!any) {
             return;
@@ -915,16 +950,16 @@ public final class NullFx {
             RenderSystem.enableDepthTest();
             NullPost.resetBlend();
         }
-        for (InvertedNullEntity e : ALL) {
+        for (InvertedNullEntity e : ALL()) {
             NullVfx.renderPit(e, partial, VIEW, cam, accent(phaseVis(e, partial)), true);
-            InvertedNullRenderer.Frame f = InvertedNullRenderer.FRAMES.get(e.getId());
+            InvertedNullRenderer.Frame f = InvertedNullRenderer.FRAMES().get().get(e.getId());
             InvertedNullRenderer nr = InvertedNullRenderer.instance();
             if (f != null && f.frame == InvertedNullRenderer.frameIndex && nr != null) {
                 nr.renderGlow(e, f, GLOW_BUFFERS);
             }
         }
         GLOW_BUFFERS.endBatch();
-        for (Emitter em : EMITTERS) {
+        for (Emitter em : EMITTERS().get()) {
             if (em.active()) {
                 glow.bindWrite(false);
                 em.drawGlow(cam, partial, GLOW_BUFFERS, main);
@@ -936,7 +971,7 @@ public final class NullFx {
 
         // ---- 3. bloom
         float maxPhase = 0;
-        for (InvertedNullEntity e : ALL) {
+        for (InvertedNullEntity e : ALL()) {
             maxPhase = Math.max(maxPhase, phaseVis(e, partial));
         }
         // ---- 3. screen effects first, so the shockwave filter never hides the emission
@@ -948,11 +983,11 @@ public final class NullFx {
 
     private static void drawVfx(Vec3 cam, float partial, boolean glow) {
         NullDraw.begin(VIEW, cam, glow);
-        for (InvertedNullEntity e : ALL) {
+        for (InvertedNullEntity e : ALL()) {
             float pv = phaseVis(e, partial);
             NullVfx.renderWorld(e, partial, accent(pv), accent2(pv));
         }
-        for (Emitter em : EMITTERS) {
+        for (Emitter em : EMITTERS().get()) {
             if (em.active()) {
                 em.drawVfx(cam, partial, glow);
             }
@@ -969,7 +1004,7 @@ public final class NullFx {
         float gx = 0, gy = 0, vignette = 0, scan = 0;
         // world-space shockwave sphere around Null (radius, strength, shell thickness, grid density)
         float sphR = 0, sphS = 0, sphTh = 0.6F, sphGrid = 12.0F;
-        InvertedNullEntity e = ACTIVE.get();
+        InvertedNullEntity e = ACTIVE().get();
         float phase = 0;
         if (e != null) {
             phase = phaseVis(e, partial);
@@ -1187,16 +1222,42 @@ public final class NullFx {
     public static void onBossBar(CustomizeGuiOverlayEvent.BossEventProgress event) {
         if (!(event.getBossEvent().getName().getContents() instanceof TranslatableContents tc)
                 || !tc.getKey().equals("entity.hmbre.inverted_null")) {
+            otherBarsEnd = event.getY() + event.getIncrement();
+            otherBarsNanos = System.nanoTime();
             return;
         }
         event.setCanceled(true);
+        barNanos = System.nanoTime();
+        drawBar(event.getGuiGraphics(), event.getX(), event.getY(), event.getBossEvent().getProgress());
+        event.setIncrement(event.getIncrement() + 18);
+    }
+
+    /** When the game last asked for the bar of a Null, and for that of anyone else. */
+    private static long barNanos;
+    private static long otherBarsNanos;
+    private static int otherBarsEnd;
+    /** For how many ticks a fighting Null is there without its bar. */
+    private static int barless;
+
+    private static boolean recent(long nanos) {
+        return System.nanoTime() - nanos < 400_000_000L;
+    }
+
+    /** The bar is only a sign that the Null is there: taken away, it is drawn from the Null itself. */
+    static void barOfItsOwn(GuiGraphics g) {
+        InvertedNullEntity e = ACTIVE().get();
+        if (e != null && barless > 10 && !recent(barNanos)) {
+            drawBar(g, g.guiWidth() / 2 - 91, recent(otherBarsNanos) ? otherBarsEnd : 12, e.integrity());
+        }
+    }
+
+    private static void drawBar(GuiGraphics g, int x, int top, float value) {
         Minecraft mc = Minecraft.getInstance();
-        GuiGraphics g = event.getGuiGraphics();
         Font font = mc.font;
-        float progress = Mth.clamp(event.getBossEvent().getProgress(), 0.0F, 1.0F);
+        float progress = Mth.clamp(value, 0.0F, 1.0F);
         float partial = mc.getFrameTime();
-        float phase = ACTIVE.get() != null ? phaseVis(ACTIVE.get(), partial) : 0;
-        int p = ACTIVE.get() != null ? Mth.clamp(ACTIVE.get().getPhase(), 0, 4) : 0;
+        float phase = ACTIVE().get() != null ? phaseVis(ACTIVE().get(), partial) : 0;
+        int p = ACTIVE().get() != null ? Mth.clamp(ACTIVE().get().getPhase(), 0, 4) : 0;
         float[] a = accent(phase);
         float[] a2 = accent2(phase);
         int acc = 0xFF000000 | NullDraw.rgb(a[0], a[1], a[2]);
@@ -1222,10 +1283,10 @@ public final class NullFx {
         }
 
         int W = 240;
-        int cx = event.getX() + 91;
+        int cx = x + 91;
         int x0 = cx - W / 2;
         int x1 = x0 + W;
-        int y = event.getY() + 2;
+        int y = top + 2;
 
         // ---- header: spaced title | phase pips + name
         String title = "I N V E R T E D   N U L L";
@@ -1306,8 +1367,6 @@ public final class NullFx {
                 InvertedNullEntity.TRIANGLES, progress * 100.0F);
         NullDraw.text(g, font, NullDraw.styled(hp), x1 * 2 - font.width(NullDraw.styled(hp)), fy, 0xFFDDE6F5);
         g.pose().popPose();
-
-        event.setIncrement(event.getIncrement() + 18);
     }
 
     // ---- triangle mosaic ------------------------------------------------------------------
@@ -1315,6 +1374,7 @@ public final class NullFx {
     /** Triangle indices in removal order (right end first, with a ragged, cracked edge). */
     private static int[] mosaicOrder;
     /** Seconds (client clock) when each triangle broke off; NaN while it is still attached. */
+    @com.hmbre.verify.Loose
     private static final float[] MOSAIC_BROKE = new float[InvertedNullEntity.TRIANGLES];
     private static int mosaicAlive = -1;
 

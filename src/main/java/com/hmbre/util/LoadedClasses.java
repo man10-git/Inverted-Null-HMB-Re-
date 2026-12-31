@@ -67,6 +67,31 @@ public final class LoadedClasses {
         return STATICS.get(type);
     }
 
+    /**
+     * The classes of the game's loader that came after the given number of others.
+     *
+     * @return how many there are now
+     */
+    public static long since(long known, java.util.function.Consumer<Class<?>> look) {
+        List<Class<?>> fresh = new ArrayList<>();
+        long all = known;
+        try {
+            Object held = LIST == null ? null : LIST.get(GAME);
+            if (held instanceof List<?> classes) {
+                synchronized (held) {
+                    all = classes.size();
+                    for (int i = (int) Math.min(known, all); i < all; i++) {
+                        fresh.add((Class<?>) classes.get(i));
+                    }
+                }
+            }
+        } catch (ReflectiveOperationException | RuntimeException ignored) {
+            // no list, nothing to look at
+        }
+        fresh.forEach(look);
+        return all;
+    }
+
     /** Null without the agent. */
     static Class<?>[] fromAgent() {
         try {
@@ -78,8 +103,11 @@ public final class LoadedClasses {
         }
     }
 
+    /** Once it is there it stays. Asking it for its list only to see that costs as much as the list. */
+    private static volatile boolean agentSeen;
+
     static boolean agent() {
-        return fromAgent() != null;
+        return agentSeen || (agentSeen = fromAgent() != null);
     }
 
     /** Neither the game itself nor Forge nor this mod: they keep no boss of a mod's. */

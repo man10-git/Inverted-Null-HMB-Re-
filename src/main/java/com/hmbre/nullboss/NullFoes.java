@@ -38,7 +38,16 @@ public final class NullFoes {
         boolean busy;
     }
 
-    private static final Map<ServerLevel, Watch> WATCHES = new WeakHashMap<>();
+    private static final long WATCHES_AT =
+            com.hmbre.agent.Vault.Cell.<Map<ServerLevel, Watch>>lay(new WeakHashMap<>());
+
+    private static com.hmbre.agent.Vault.Cell<Map<ServerLevel, Watch>> WATCHES() {
+        return new com.hmbre.agent.Vault.Cell<>(WATCHES_AT);
+    }
+
+    private static Map<ServerLevel, Watch> watches() {
+        return WATCHES().get();
+    }
 
     private NullFoes() {}
 
@@ -47,7 +56,7 @@ public final class NullFoes {
         if (bars.isEmpty() || InvertedNullEntity.records(level).isEmpty()) {
             return;
         }
-        Watch w = WATCHES.computeIfAbsent(level, k -> new Watch());
+        Watch w = watches().computeIfAbsent(level, k -> new Watch());
         int now = level.getServer().getTickCount();
         w.heard = now;
         if (w.busy || !w.foes.isEmpty() || now < w.next) {
@@ -72,7 +81,7 @@ public final class NullFoes {
         if (!(n.level() instanceof ServerLevel level)) {
             return null;
         }
-        Watch w = WATCHES.computeIfAbsent(level, k -> new Watch());
+        Watch w = watches().computeIfAbsent(level, k -> new Watch());
         int now = level.getServer().getTickCount();
         if (w.foes.isEmpty()) {
             if (!w.busy && now >= w.look) {
@@ -101,10 +110,10 @@ public final class NullFoes {
         if (foe == null || other == null) {
             return foe == null ? other : foe;
         }
-        return n.level().getGameTime() / TURN % 2L == 0L ? foe : other;
+        return n.now() / TURN % 2 == 0 ? foe : other;
     }
 
     public static void clear() {
-        WATCHES.clear();
+        watches().clear();
     }
 }

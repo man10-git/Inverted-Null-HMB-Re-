@@ -39,7 +39,12 @@ public final class BodyDrivers {
     private record Mod(Class<?>[] classes, long until) {}
 
     /** Server and client thread both come here in single player. */
-    private static final Map<String, Mod> MODS = Collections.synchronizedMap(new HashMap<>());
+    private static final long MODS_AT =
+            com.hmbre.agent.Vault.Cell.<Map<String, Mod>>lay(Collections.synchronizedMap(new HashMap<>()));
+
+    private static com.hmbre.agent.Vault.Cell<Map<String, Mod>> MODS() {
+        return new com.hmbre.agent.Vault.Cell<>(MODS_AT);
+    }
 
     private static final ClassValue<Field[]> HELD = new ClassValue<>() {
         @Override
@@ -121,7 +126,7 @@ public final class BodyDrivers {
     /** The bodies a driver of this mod moves; empty for anything else. */
     private static Class<?>[] mod(Class<?> body) {
         long now = System.nanoTime() / 50_000_000L;
-        Mod known = MODS.get(body.getName());
+        Mod known = MODS().get().get(body.getName());
         if (known == null || now > known.until) {
             Set<Class<?>> all = new LinkedHashSet<>();
             Collections.addAll(all, OwnerClasses.of(body));
@@ -129,13 +134,16 @@ public final class BodyDrivers {
                 all.addAll(OwnerClasses.loadedBy(body.getClassLoader()));
             }
             known = new Mod(all.toArray(new Class<?>[0]), now + KEEP_TICKS);
-            MODS.put(body.getName(), known);
+            MODS().get().put(body.getName(), known);
         }
         return known.classes;
     }
 
     /** @return how many drivers of this body were taken out of their mod's lists */
     public static int release(Entity body) {
+        if (com.hmbre.verify.GenericSparringMob.spared(body)) {
+            return 0;
+        }
         if (body == null || body instanceof Player || ofGame(body.getClass())
                 || body.getClass().getName().startsWith("com.hmbre.")) {
             return 0;

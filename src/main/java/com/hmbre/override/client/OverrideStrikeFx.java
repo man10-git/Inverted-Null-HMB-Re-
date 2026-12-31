@@ -83,7 +83,12 @@ public final class OverrideStrikeFx {
         boolean denied;
     }
 
-    private static final List<Strike> LIST = new ArrayList<>();
+    private static final long LIST_AT =
+            com.hmbre.agent.Vault.Cell.<List<Strike>>lay(new ArrayList<Strike>());
+
+    private static com.hmbre.agent.Vault.Cell<List<Strike>> LIST() {
+        return new com.hmbre.agent.Vault.Cell<>(LIST_AT);
+    }
 
     private OverrideStrikeFx() {}
 
@@ -94,7 +99,7 @@ public final class OverrideStrikeFx {
             return;
         }
         // clicking the same body again restarts its lock instead of stacking a second cage
-        LIST.removeIf(s -> s.id == e.getId());
+        LIST().get().removeIf(s -> s.id == e.getId());
         Strike s = new Strike();
         s.id = e.getId();
         ResourceLocation key = ForgeRegistries.ENTITY_TYPES.getKey(e.getType());
@@ -105,9 +110,9 @@ public final class OverrideStrikeFx {
         s.height = e.getBbHeight();
         s.start = mc.level.getGameTime();
         s.isNull = OverrideTargets.isNull(e);
-        LIST.add(s);
-        while (LIST.size() > MAX) {
-            LIST.remove(0);
+        LIST().get().add(s);
+        while (LIST().get().size() > MAX) {
+            LIST().get().remove(0);
         }
         tint(OverrideTint.full());
         NullFx.addShake(0.12F);
@@ -118,7 +123,7 @@ public final class OverrideStrikeFx {
      * already dropped its copy of the body, so this is the only way the strike learns of it.
      */
     public static void denied(int entityId) {
-        for (Strike s : LIST) {
+        for (Strike s : LIST().get()) {
             if (s.id == entityId && s.refused == null) {
                 s.denied = true;
             }
@@ -140,12 +145,12 @@ public final class OverrideStrikeFx {
 
     @SubscribeEvent
     public static void onClientTick(TickEvent.ClientTickEvent event) {
-        if (event.phase != TickEvent.Phase.END || LIST.isEmpty()) {
+        if (event.phase != TickEvent.Phase.END || LIST().get().isEmpty()) {
             return;
         }
         Minecraft mc = Minecraft.getInstance();
         if (mc.level == null) {
-            LIST.clear();
+            LIST().get().clear();
             return;
         }
         if (mc.isPaused()) {
@@ -153,7 +158,7 @@ public final class OverrideStrikeFx {
         }
         Random r = new Random();
         int density = com.hmbre.config.HmbClientConfig.performance() ? 2 : 1;
-        for (Iterator<Strike> it = LIST.iterator(); it.hasNext(); ) {
+        for (Iterator<Strike> it = LIST().get().iterator(); it.hasNext(); ) {
             Strike s = it.next();
             int t = (int) time(s, 0);
             if (t > END) {
@@ -198,12 +203,12 @@ public final class OverrideStrikeFx {
     static final NullFx.Emitter EMITTER = new NullFx.Emitter() {
         @Override
         public boolean active() {
-            return !LIST.isEmpty();
+            return !LIST().get().isEmpty();
         }
 
         @Override
         public void drawVfx(Vec3 cam, float partial, boolean glow) {
-            for (Strike s : LIST) {
+            for (Strike s : LIST().get()) {
                 render(s, partial);
             }
         }

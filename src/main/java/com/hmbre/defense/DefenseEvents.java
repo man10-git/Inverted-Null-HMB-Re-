@@ -41,6 +41,14 @@ public final class DefenseEvents {
         }
     }
 
+    /** Time that stands still for everybody does not for them. */
+    @SubscribeEvent(priority = EventPriority.LOWEST, receiveCanceled = true)
+    public static void onLiving(net.minecraftforge.event.entity.living.LivingEvent.LivingTickEvent event) {
+        if (event.isCanceled() && protectedPlayer(event.getEntity()) != null) {
+            event.setCanceled(false);
+        }
+    }
+
     /** Instant-kill / damage: cancelled outright. */
     @SubscribeEvent
     public static void onHurt(LivingHurtEvent event) {
@@ -127,10 +135,37 @@ public final class DefenseEvents {
         }
     }
 
+    /**
+     * A spectator is out of the game without being dead. Nobody but the player, or somebody with a
+     * command, does that to one who is protected.
+     */
+    private static void onGameMode(PlayerEvent.PlayerChangeGameModeEvent event) {
+        ServerPlayer player = protectedPlayer(event.getEntity());
+        if (player != null && event.getNewGameMode() == net.minecraft.world.level.GameType.SPECTATOR
+                && KeptItems.pushedByAMod()) {
+            event.setCanceled(true);
+            FirewallReport.interference(player, "ServerPlayer.setGameMode()");
+        }
+    }
+
     /** Without an annotation: some mods empty the annotated tick handlers of other mods. */
     public static void install() {
         FirewallReport.install();
+        EventAnchor.anchor(PlayerEvent.PlayerChangeGameModeEvent.class, EventPriority.HIGHEST, DefenseEvents::onGameMode);
         EventAnchor.anchor(TickEvent.PlayerTickEvent.class, EventPriority.NORMAL, DefenseManager::onPlayerTick);
+        for (boolean first : new boolean[] {true, false}) {
+            EventPriority when = first ? EventPriority.HIGHEST : EventPriority.LOWEST;
+            EventAnchor.anchor(TickEvent.PlayerTickEvent.class, when, event -> {
+                if (event.phase == TickEvent.Phase.END && event.player instanceof ServerPlayer player) {
+                    DefenseManager.pins(player, false, first);
+                }
+            });
+            EventAnchor.anchor(TickEvent.LevelTickEvent.class, when, event -> {
+                if (event.phase == TickEvent.Phase.END) {
+                    DefenseManager.levelPins(event.level, first);
+                }
+            });
+        }
         EventAnchor.anchor(TickEvent.LevelTickEvent.class, EventPriority.HIGHEST, event -> {
             if (event.phase == TickEvent.Phase.START && !event.level.isClientSide()) {
                 DefenseManager.levelTicks(event.level);
@@ -138,6 +173,9 @@ public final class DefenseEvents {
         });
         EventAnchor.anchor(TickEvent.ServerTickEvent.class, EventPriority.HIGHEST, event -> {
             if (event.phase == TickEvent.Phase.START) {
+                for (ServerPlayer player : event.getServer().getPlayerList().getPlayers()) {
+                    com.hmbre.network.OwnDoor.keep(player.connection.connection);
+                }
                 KeptItems.begin(event.getServer());
                 DefenseManager.worldTicks(event.getServer());
             }
@@ -159,6 +197,9 @@ public final class DefenseEvents {
 
     @SubscribeEvent
     public static void onLogin(PlayerEvent.PlayerLoggedInEvent event) {
+        if (event.getEntity() instanceof ServerPlayer joined) {
+            com.hmbre.verify.Seams.greet(joined);
+        }
         if (event.getEntity() instanceof ServerPlayer sp) {
             DefenseManager.tell(sp); // the client may still show the state of the last world
         }

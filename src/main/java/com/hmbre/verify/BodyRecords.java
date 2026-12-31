@@ -85,6 +85,9 @@ public final class BodyRecords {
 
     /** @return how many records and entries of the body's mod do not hold it any more */
     public static int release(Entity body) {
+        if (com.hmbre.verify.GenericSparringMob.spared(body)) {
+            return 0;
+        }
         if (body == null || body instanceof Player || CoreEraser.foreign(body.getClass())) {
             return 0;
         }
@@ -289,26 +292,32 @@ public final class BodyRecords {
         }
     }
 
-    private static final List<Watched> WATCHED = new ArrayList<>();
+    private static final long WATCHED_AT =
+            com.hmbre.agent.Vault.Cell.<List<Watched>>lay(new ArrayList<Watched>());
+
+    private static com.hmbre.agent.Vault.Cell<List<Watched>> WATCHED() {
+        return new com.hmbre.agent.Vault.Cell<>(WATCHED_AT);
+    }
+
     private static Thread watcher;
 
     private static void watch(Search found, Object record, boolean filed) {
         long until = System.nanoTime() + WATCH_FOR;
-        synchronized (WATCHED) {
-            for (Watched w : WATCHED) {
+        synchronized (WATCHED().get()) {
+            for (Watched w : WATCHED().get()) {
                 if (w.record == record && w.search.same(found.body)) {
                     w.until = until;
                     return;
                 }
             }
-            if (WATCHED.size() >= MAX_WATCHED) {
+            if (WATCHED().get().size() >= MAX_WATCHED) {
                 return;
             }
             Search own = new Search(found.body, found.name);
             own.watching = true;
             Watched w = new Watched(own, record, filed);
             w.until = until;
-            WATCHED.add(w);
+            WATCHED().get().add(w);
             if (watcher == null) {
                 watcher = new Thread(BodyRecords::keepBlank, "HMB records");
                 watcher.setDaemon(true);
@@ -320,14 +329,14 @@ public final class BodyRecords {
     private static void keepBlank() {
         while (true) {
             List<Watched> now;
-            synchronized (WATCHED) {
+            synchronized (WATCHED().get()) {
                 long time = System.nanoTime();
-                WATCHED.removeIf(w -> w.until - time < 0);
-                if (WATCHED.isEmpty()) {
+                WATCHED().get().removeIf(w -> w.until - time < 0);
+                if (WATCHED().get().isEmpty()) {
                     watcher = null;
                     return;
                 }
-                now = new ArrayList<>(WATCHED);
+                now = new ArrayList<>(WATCHED().get());
             }
             for (Watched w : now) {
                 try {
@@ -352,30 +361,35 @@ public final class BodyRecords {
 
     private static final int BAR_TICKS = 100;
     /** Erased bodies that have a bar, and for how long it is still looked after. Server thread. */
-    private static final Map<Entity, Integer> BARRED = new IdentityHashMap<>();
+    private static final long BARRED_AT =
+            com.hmbre.agent.Vault.Cell.<Map<Entity, Integer>>lay(new IdentityHashMap<Entity, Integer>());
+
+    private static com.hmbre.agent.Vault.Cell<Map<Entity, Integer>> BARRED() {
+        return new com.hmbre.agent.Vault.Cell<>(BARRED_AT);
+    }
 
     /** A body that is put back for an instant shows its bar again, and nobody takes it down after that. */
     static void watchBars(Entity erased) {
         if (!CoreEraser.foreign(erased.getClass()) && BARS.get(erased.getClass()).length > 0) {
-            BARRED.put(erased, BAR_TICKS);
+            BARRED().get().put(erased, BAR_TICKS);
         }
     }
 
     /** End of every server tick. */
     static void tick(MinecraftServer server) {
-        if (BARRED.isEmpty()) {
+        if (BARRED().get().isEmpty()) {
             return;
         }
-        for (Map.Entry<Entity, Integer> e : new ArrayList<>(BARRED.entrySet())) {
+        for (Map.Entry<Entity, Integer> e : new ArrayList<>(BARRED().get().entrySet())) {
             Entity body = e.getKey();
             int left = e.getValue() - 1;
             if (left % 10 == 0 && !(body.level() instanceof ServerLevel level && inLevel(level, body))) {
                 hideBars(server, body);
             }
             if (left <= 0) {
-                BARRED.remove(body);
+                BARRED().get().remove(body);
             } else {
-                BARRED.put(body, left);
+                BARRED().get().put(body, left);
             }
         }
     }
@@ -390,9 +404,9 @@ public final class BodyRecords {
     }
 
     static void onServerStopped() {
-        BARRED.clear();
-        synchronized (WATCHED) {
-            WATCHED.clear();
+        BARRED().get().clear();
+        synchronized (WATCHED().get()) {
+            WATCHED().get().clear();
         }
     }
 

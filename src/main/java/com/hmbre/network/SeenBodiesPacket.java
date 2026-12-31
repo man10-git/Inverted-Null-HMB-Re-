@@ -1,6 +1,7 @@
 package com.hmbre.network;
 
 import net.minecraft.network.FriendlyByteBuf;
+import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.entity.Entity;
@@ -24,16 +25,28 @@ import java.util.function.Supplier;
  *
  * @param forNull told because a Null is near, not because of the sword
  */
-public record SeenBodiesPacket(List<UUID> ids, List<UUID> bars, boolean forNull) {
+public record SeenBodiesPacket(List<UUID> ids, List<UUID> bars, List<ResourceLocation> kinds, boolean forNull) {
 
     private static final int MOST = 256;
     /** Server thread only. */
-    private static final Map<ServerPlayer, Set<UUID>> UNKNOWN = new WeakHashMap<>();
-    private static final Map<ServerPlayer, Set<UUID>> BARS = new WeakHashMap<>();
+    private static final long UNKNOWN_AT =
+            com.hmbre.agent.Vault.Cell.<Map<ServerPlayer, Set<UUID>>>lay(new WeakHashMap<ServerPlayer, Set<UUID>>());
+
+    private static com.hmbre.agent.Vault.Cell<Map<ServerPlayer, Set<UUID>>> UNKNOWN() {
+        return new com.hmbre.agent.Vault.Cell<>(UNKNOWN_AT);
+    }
+
+    private static final long BARS_AT =
+            com.hmbre.agent.Vault.Cell.<Map<ServerPlayer, Set<UUID>>>lay(new WeakHashMap<ServerPlayer, Set<UUID>>());
+
+    private static com.hmbre.agent.Vault.Cell<Map<ServerPlayer, Set<UUID>>> BARS() {
+        return new com.hmbre.agent.Vault.Cell<>(BARS_AT);
+    }
 
     public static void encode(SeenBodiesPacket msg, FriendlyByteBuf buf) {
         write(buf, msg.ids);
         write(buf, msg.bars);
+        buf.writeCollection(msg.kinds, FriendlyByteBuf::writeResourceLocation);
         buf.writeBoolean(msg.forNull);
     }
 
@@ -42,7 +55,16 @@ public record SeenBodiesPacket(List<UUID> ids, List<UUID> bars, boolean forNull)
     }
 
     public static SeenBodiesPacket decode(FriendlyByteBuf buf) {
-        return new SeenBodiesPacket(read(buf), read(buf), buf.readBoolean());
+        return new SeenBodiesPacket(read(buf), read(buf), kinds(buf), buf.readBoolean());
+    }
+
+    private static List<ResourceLocation> kinds(FriendlyByteBuf buf) {
+        int n = Math.min(buf.readVarInt(), MOST);
+        List<ResourceLocation> kinds = new ArrayList<>(n);
+        for (int i = 0; i < n; i++) {
+            kinds.add(buf.readResourceLocation());
+        }
+        return kinds;
     }
 
     private static List<UUID> read(FriendlyByteBuf buf) {
@@ -61,11 +83,12 @@ public record SeenBodiesPacket(List<UUID> ids, List<UUID> bars, boolean forNull)
                 com.hmbre.nullboss.NullFoes.seen(player.serverLevel(), player.position(),
                         com.hmbre.verify.BodilessBosses.unexplained(player.serverLevel(), player.blockPosition(), msg.bars));
             } else if (player != null && player.getMainHandItem().getItem() instanceof com.hmbre.item.OverrideSword) {
+                com.hmbre.verify.Seams.seen(player, msg.kinds);
                 Set<UUID> unknown = new LinkedHashSet<>(msg.ids);
                 unknown.removeIf(id -> player.serverLevel().getEntity(id) != null);
-                UNKNOWN.put(player, unknown);
+                UNKNOWN().get().put(player, unknown);
                 // now, while the bodies are still there that explain most of them
-                BARS.put(player, com.hmbre.verify.BodilessBosses.unexplained(player.serverLevel(),
+                BARS().get().put(player, com.hmbre.verify.BodilessBosses.unexplained(player.serverLevel(),
                         player.blockPosition(), msg.bars));
             }
         });
@@ -74,14 +97,14 @@ public record SeenBodiesPacket(List<UUID> ids, List<UUID> bars, boolean forNull)
 
     /** Boss bars this player saw and nothing known to the game explains. Asked once. */
     public static Set<UUID> barsWithoutBody(ServerPlayer player) {
-        Set<UUID> bars = player == null ? null : BARS.remove(player);
+        Set<UUID> bars = player == null ? null : BARS().get().remove(player);
         return bars == null ? Set.of() : bars;
     }
 
     /** Bodies this player saw and the level does not know, as far as their mods keep them. Asked once. */
     public static List<Entity> unknownTo(ServerLevel level, ServerPlayer player) {
         List<Entity> out = new ArrayList<>();
-        Set<UUID> ids = player == null ? null : UNKNOWN.remove(player);
+        Set<UUID> ids = player == null ? null : UNKNOWN().get().remove(player);
         if (ids == null || ids.isEmpty()) {
             return out;
         }

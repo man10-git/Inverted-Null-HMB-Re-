@@ -20,19 +20,32 @@ import java.util.UUID;
 public final class DeathEnforcer {
 
     /** Per-UUID re-removal count: high counts prove same-instance revival. */
-    private static final Map<UUID, Integer> HITS = new HashMap<>();
+    private static final long HITS_AT =
+            com.hmbre.agent.Vault.Cell.<Map<UUID, Integer>>lay(new HashMap<UUID, Integer>());
+
+    private static com.hmbre.agent.Vault.Cell<Map<UUID, Integer>> HITS() {
+        return new com.hmbre.agent.Vault.Cell<>(HITS_AT);
+    }
 
     // Reused per tick: this runs on every level tick and used to allocate a fresh set + list
     // each time, which was measurable once a world contained many entities.
     // The references keep them out of sight of a search for living ones through static collections.
-    private static final java.util.concurrent.atomic.AtomicReference<java.util.Set<Entity>> SEEN = new java.util.concurrent.atomic.AtomicReference<>(
-            java.util.Collections.newSetFromMap(new java.util.IdentityHashMap<>()));
-    private static final java.util.concurrent.atomic.AtomicReference<List<Entity>> DOOMED =
-            new java.util.concurrent.atomic.AtomicReference<>(new ArrayList<>());
+    private static final long SEEN_AT =
+            com.hmbre.agent.Vault.Cell.<java.util.Set<Entity>>lay(java.util.Collections.newSetFromMap(new java.util.IdentityHashMap<>()));
+
+    private static com.hmbre.agent.Vault.Cell<java.util.Set<Entity>> SEEN() {
+        return new com.hmbre.agent.Vault.Cell<>(SEEN_AT);
+    }
+
+    private static final long DOOMED_AT = com.hmbre.agent.Vault.Cell.<List<Entity>>lay(new ArrayList<>());
+
+    private static com.hmbre.agent.Vault.Cell<List<Entity>> DOOMED() {
+        return new com.hmbre.agent.Vault.Cell<>(DOOMED_AT);
+    }
 
     public static int enforce(ServerLevel level) {
-        List<Entity> doomed = DOOMED.get();
-        java.util.Set<Entity> seen = SEEN.get();
+        List<Entity> doomed = DOOMED().get();
+        java.util.Set<Entity> seen = SEEN().get();
         doomed.clear();
         seen.clear();
         String[] lockedNames;
@@ -67,7 +80,7 @@ public final class DeathEnforcer {
         for (Entity e : com.hmbre.util.PrivateTickLists.snapshotAll()) consider(e, doomed, seen, lockedNames);
 
         for (Entity e : doomed) {
-            int n = HITS.merge(e.getUUID(), 1, Integer::sum);
+            int n = HITS().get().merge(e.getUUID(), 1, Integer::sum);
             com.hmbre.verify.DeepErase.noteReturned(level, e);
             KillEngine.prepareDeath(e);
             CompleteRemover.remove(level, e);

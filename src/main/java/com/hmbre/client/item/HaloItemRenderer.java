@@ -32,9 +32,13 @@ import org.joml.Matrix4f;
  */
 public final class HaloItemRenderer extends BlockEntityWithoutLevelRenderer {
 
+    @com.hmbre.agent.Firm
     private static HaloItemRenderer instance;
+    @com.hmbre.agent.Firm
     static ShaderInstance haloShader;
+    @com.hmbre.agent.Firm
     static ShaderInstance highlightShader;
+    @com.hmbre.agent.Firm
     static ShaderInstance silhouetteShader;
 
     public static final IClientItemExtensions EXTENSIONS = new IClientItemExtensions() {

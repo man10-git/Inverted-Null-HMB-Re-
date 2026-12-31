@@ -17,19 +17,27 @@ public final class DeathRegistry {
     }
 
     // Normal gameplay can NEVER mutate the contents.
-    private static volatile Set<UUID> DEAD = new RemoveProofSet();
+    private static final long DEAD_AT = com.hmbre.agent.Vault.Cell.<Set<UUID>>lay(new RemoveProofSet());
+
+    private static com.hmbre.agent.Vault.Cell<Set<UUID>> DEAD() {
+        return new com.hmbre.agent.Vault.Cell<>(DEAD_AT);
+    }
+
+    private static Set<UUID> dead() {
+        return DEAD().get();
+    }
 
     public static boolean add(Entity e) {
-        return e != null && DEAD.add(e.getUUID());
+        return e != null && !com.hmbre.verify.GenericSparringMob.spared(e) && dead().add(e.getUUID());
     }
 
     public static boolean contains(Entity e) {
-        return e != null && DEAD.contains(e.getUUID());
+        return e != null && dead().contains(e.getUUID()) && !com.hmbre.verify.GenericSparringMob.spared(e);
     }
 
-    public static int size() { return DEAD.size(); }
+    public static int size() { return dead().size(); }
 
-    public static void clearAdmin() { DEAD = new RemoveProofSet(); }
+    public static void clearAdmin() { DEAD().set(new RemoveProofSet()); }
 
     private DeathRegistry() {}
 }

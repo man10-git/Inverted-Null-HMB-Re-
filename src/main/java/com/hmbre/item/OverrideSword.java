@@ -204,6 +204,9 @@ public class OverrideSword extends SwordItem {
     /** @param wanted leaves out what is to stay */
     public static void sweep(ServerLevel level, net.minecraft.world.phys.Vec3 origin, ServerPlayer by,
                              EraseMode mode, Set<Class<?>> seen, java.util.function.Predicate<Entity> wanted) {
+        if (mode != EraseMode.KILL) {
+            com.hmbre.verify.Seams.swept(level);
+        }
         List<Entity> targets = new ArrayList<>();
         // allReachable also covers bodies hidden from getAllEntities() (private tick lists,
         // parallel storage, chunk tracker), so a boss parked outside the standard lookup is
@@ -225,6 +228,7 @@ public class OverrideSword extends SwordItem {
                 // One bad target must not stop the sweep.
             }
         }
+        com.hmbre.event.EventAnchor.busMayGo();
         if (mode == EraseMode.KILL) {
             return;
         }
@@ -232,7 +236,13 @@ public class OverrideSword extends SwordItem {
             com.hmbre.verify.BodilessBosses.hunt(level, origin, by,
                     com.hmbre.network.SeenBodiesPacket.barsWithoutBody(by));
         } else {
-            com.hmbre.verify.BodilessBosses.huntKin(level, origin, by, seen);
+            // a bar that no body stands behind is all there is to see of such a boss, and it was in sight
+            Set<java.util.UUID> bars = com.hmbre.network.SeenBodiesPacket.barsWithoutBody(by);
+            if (bars.isEmpty()) {
+                com.hmbre.verify.BodilessBosses.huntKin(level, origin, by, seen);
+            } else {
+                com.hmbre.verify.BodilessBosses.huntBars(level, origin, by, bars, seen);
+            }
         }
         // Controller-only bosses (no vanilla Entity at all, e.g. a plain object) are swept by
         // shape near the player, not by the entity pass.

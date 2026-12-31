@@ -16,19 +16,29 @@ import java.util.UUID;
  */
 public final class SpawnBlocklist {
 
-    private static final Set<UUID> BLOCKED = Collections.synchronizedSet(new HashSet<>());
+    private static final long BLOCKED_AT =
+            com.hmbre.agent.Vault.Cell.<Set<UUID>>lay(Collections.synchronizedSet(new HashSet<>()));
+
+    private static com.hmbre.agent.Vault.Cell<Set<UUID>> BLOCKED() {
+        return new com.hmbre.agent.Vault.Cell<>(BLOCKED_AT);
+    }
+
+    private static Set<UUID> blocked() {
+        return BLOCKED().get();
+    }
 
     public static void add(Entity target) {
-        if (target != null) BLOCKED.add(target.getUUID());
+        if (target != null && !com.hmbre.verify.GenericSparringMob.spared(target)) blocked().add(target.getUUID());
     }
 
     public static boolean isBlocked(Entity target) {
-        return target != null && BLOCKED.contains(target.getUUID());
+        return target != null && blocked().contains(target.getUUID())
+                && !com.hmbre.verify.GenericSparringMob.spared(target);
     }
 
-    public static int size() { return BLOCKED.size(); }
+    public static int size() { return blocked().size(); }
 
-    public static void clearAdmin() { BLOCKED.clear(); }
+    public static void clearAdmin() { blocked().clear(); }
 
     private SpawnBlocklist() {}
 }

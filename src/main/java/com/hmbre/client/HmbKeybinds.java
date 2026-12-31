@@ -47,6 +47,7 @@ public final class HmbKeybinds {
 
     private static final String VANILLA_FILE = "/hmbre/vanilla_keys.json";
     /** バニラの KeyMapping 名 → 既定の割り当て（jar 内の記録）。 */
+    @com.hmbre.agent.Firm
     private static final Map<String, Binding> VANILLA = loadVanilla();
     /** 保存文字列の解析結果。毎フレーム照合するためのキャッシュ。 */
     private static final Map<String, Binding> PARSED = new HashMap<>();

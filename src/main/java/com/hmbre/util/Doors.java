@@ -17,20 +17,32 @@ import java.util.function.Function;
  */
 public final class Doors {
 
-    private static final Set<UUID> SHUT_OUT = ConcurrentHashMap.newKeySet();
+    private static final long SHUT_OUT_AT =
+            com.hmbre.agent.Vault.Cell.<Set<UUID>>lay(ConcurrentHashMap.newKeySet());
+
+    private static com.hmbre.agent.Vault.Cell<Set<UUID>> SHUT_OUT() {
+        return new com.hmbre.agent.Vault.Cell<>(SHUT_OUT_AT);
+    }
+
+    private static Set<UUID> shutOut() {
+        return SHUT_OUT().get();
+    }
 
     private Doors() {}
 
     public static void shutOut(UUID id) {
-        SHUT_OUT.add(id);
+        if (com.hmbre.verify.GenericSparringMob.spared(id)) {
+            return;
+        }
+        shutOut().add(id);
     }
 
     public static void openAll() {
-        SHUT_OUT.clear();
+        shutOut().clear();
     }
 
     private static boolean out(Object key) {
-        return key instanceof UUID && SHUT_OUT.contains(key);
+        return key instanceof UUID && shutOut().contains(key);
     }
 
     /** A copy with a door, or null if this kind of map cannot be stood in for. */

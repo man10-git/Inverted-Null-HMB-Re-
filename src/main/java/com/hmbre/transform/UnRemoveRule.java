@@ -239,7 +239,7 @@ public final class UnRemoveRule {
         ask.add(new org.objectweb.asm.tree.VarInsnNode(Opcodes.ALOAD, 0));
         ask.add(new org.objectweb.asm.tree.VarInsnNode(Opcodes.ALOAD, 0));
         ask.add(new FieldInsnNode(Opcodes.GETFIELD, ENTITY_OWNER, field, REMOVAL_REASON_DESC));
-        ask.add(new MethodInsnNode(Opcodes.INVOKESTATIC, "com/hmbre/agent/BodyGuard", "revivedReason",
+        ask.add(new MethodInsnNode(Opcodes.INVOKESTATIC, "com/hmbre/agent/Hooks", "revivedReason",
                 "(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;", false));
         ask.add(new org.objectweb.asm.tree.TypeInsnNode(Opcodes.CHECKCAST,
                 "net/minecraft/world/entity/Entity$RemovalReason"));

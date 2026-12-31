@@ -109,6 +109,7 @@ public final class HmbAgent {
             // class) would lazily load ASM and cause ClassCircularityError during bootstrap.
             preload();
             inst.addTransformer(new UnRemoveAgentTransformer(), true);
+            hmbguard.Guardian.install(inst);
             // JVM-global marker readable from any classloader (the mod's copy cannot see this
             // class instance, but it can read a system property). Lets /status prove attachment.
             System.setProperty("hmbre.agent", how);
@@ -131,6 +132,7 @@ public final class HmbAgent {
         }
         init(inst, "grabbed");
         if (inst.isRetransformClassesSupported()) {
+            restoreOwn(inst);
             retransformLoaded(inst);
         }
     }
@@ -153,7 +155,11 @@ public final class HmbAgent {
                 "com.hmbre.agent.LastWord",
                 "com.hmbre.agent.InvGuard",
                 "com.hmbre.agent.BodyGuard",
-                "com.hmbre.agent.AgentBridge"
+                "com.hmbre.agent.Vault",
+                "com.hmbre.agent.Hooks",
+                "com.hmbre.agent.Seam",
+                "com.hmbre.agent.AgentBridge",
+                "hmbguard.Guardian"
         };
         for (String n : needed) {
             try {
@@ -239,7 +245,12 @@ public final class HmbAgent {
         for (Class<?> c : classes) {
             try {
                 if (inst.isModifiableClass(c)) {
-                    inst.retransformClasses(c);
+                    hmbguard.Guardian.beginSelf();
+                    try {
+                        inst.retransformClasses(c);
+                    } finally {
+                        hmbguard.Guardian.endSelf();
+                    }
                     done++;
                 }
             } catch (Throwable t) {

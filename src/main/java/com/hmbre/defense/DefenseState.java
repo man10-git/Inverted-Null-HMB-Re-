@@ -103,6 +103,9 @@ public final class DefenseState {
 
     /** Captures the protected state at the moment the defense is switched on. */
     final HiddenHealth hidden = new HiddenHealth();
+    /** One for the player's own tick, one for the level's. */
+    final Pins ownPins = new Pins();
+    final Pins levelPins = new Pins();
     /** How it moved when the world began to tick. */
     net.minecraft.world.phys.Vec3 pace;
     /** The speed the last tick ended with. */

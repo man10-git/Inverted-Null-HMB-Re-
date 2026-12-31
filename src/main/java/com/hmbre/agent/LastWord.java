@@ -13,6 +13,6 @@ final class LastWord implements ClassFileTransformer {
     @Override
     public byte[] transform(ClassLoader loader, String className, Class<?> loaded,
                             ProtectionDomain domain, byte[] code) {
-        return OwnCode.is(className) ? UnRemoveAgentTransformer.own(loader, className, code) : null;
+        return OwnCode.is(className) ? UnRemoveAgentTransformer.own(loader, className, loaded, code) : null;
     }
 }

@@ -59,13 +59,18 @@ public final class VisualStateManager {
         void draw(Vec3 cam, PoseStack pose, float partial);
     }
 
-    private static final List<BodyDrawer> BODY_DRAWERS = new java.util.concurrent.CopyOnWriteArrayList<>();
+    private static final long BODY_DRAWERS_AT =
+            com.hmbre.agent.Vault.Cell.<List<BodyDrawer>>lay(new java.util.concurrent.CopyOnWriteArrayList<>());
+
+    private static com.hmbre.agent.Vault.Cell<List<BodyDrawer>> BODY_DRAWERS() {
+        return new com.hmbre.agent.Vault.Cell<>(BODY_DRAWERS_AT);
+    }
     /** This frame's world was rendered / its bodies were drawn. */
     private static volatile boolean worldRendered;
     private static volatile boolean bodiesDrawn;
 
     public static void registerBodyDrawer(BodyDrawer drawer) {
-        BODY_DRAWERS.add(drawer);
+        BODY_DRAWERS().get().add(drawer);
     }
 
     /** Before every other AFTER_ENTITIES handler: later passes read the depth of these bodies. */
@@ -80,7 +85,7 @@ public final class VisualStateManager {
     }
 
     private static void drawBodies(Vec3 cam, PoseStack pose, float partial) {
-        for (BodyDrawer d : BODY_DRAWERS) {
+        for (BodyDrawer d : BODY_DRAWERS().get()) {
             pose.pushPose();
             try {
                 d.draw(cam, pose, partial);
@@ -97,7 +102,7 @@ public final class VisualStateManager {
         worldRendered = false;
         bodiesDrawn = false;
         Minecraft mc = Minecraft.getInstance();
-        if (!missed || !projCaptured || mc.level == null || BODY_DRAWERS.isEmpty()) {
+        if (!missed || !projCaptured || mc.level == null || BODY_DRAWERS().get().isEmpty()) {
             return;
         }
         Matrix4f oldProj = new Matrix4f(com.mojang.blaze3d.systems.RenderSystem.getProjectionMatrix());

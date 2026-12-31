@@ -45,6 +45,13 @@ public final class NullWorldData extends SavedData {
         return due;
     }
 
+    private java.lang.ref.WeakReference<ServerLevel> of = new java.lang.ref.WeakReference<>(null);
+    private static final long MEMORY_AT = com.hmbre.verify.Shelf.lay();
+
+    private static com.hmbre.verify.Shelf<net.minecraft.resources.ResourceKey<net.minecraft.world.level.Level>, NullWorldData> memory() {
+        return new com.hmbre.verify.Shelf<>(MEMORY_AT);
+    }
+
     NullRun runByStart(long startId) {
         for (NullRun r : this.runs) {
             if (r.startId() == startId) {
@@ -55,7 +62,19 @@ public final class NullWorldData extends SavedData {
     }
 
     public static NullWorldData get(ServerLevel level) {
-        return level.getDataStorage().computeIfAbsent(NullWorldData::load, NullWorldData::new, NAME);
+        // taken out of the storage it would be read again as it was when the world was last saved
+        NullWorldData known = memory().get(level.dimension());
+        if (known != null && known.of.get() == level) {
+            if (level.getDataStorage().get(NullWorldData::load, NAME) != known) {
+                level.getDataStorage().set(NAME, known);
+                known.setDirty();
+            }
+            return known;
+        }
+        NullWorldData d = level.getDataStorage().computeIfAbsent(NullWorldData::load, NullWorldData::new, NAME);
+        d.of = new java.lang.ref.WeakReference<>(level);
+        memory().put(level.dimension(), d);
+        return d;
     }
 
     private static NullWorldData load(CompoundTag tag) {

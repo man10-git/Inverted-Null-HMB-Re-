@@ -63,12 +63,17 @@ public final class NullBreachFx {
         float impact, invert, gray, chroma, glitch, burst, sphR, sphS;
     }
 
-    private static final Map<Integer, Run> RUNS = new HashMap<>();
+    private static final long RUNS_AT =
+            com.hmbre.agent.Vault.Cell.<Map<Integer, Run>>lay(new HashMap<Integer, Run>());
+
+    private static com.hmbre.agent.Vault.Cell<Map<Integer, Run>> RUNS() {
+        return new com.hmbre.agent.Vault.Cell<>(RUNS_AT);
+    }
 
     private NullBreachFx() {}
 
     static void receive(NullAnalysisPacket p) {
-        Run r = RUNS.get(p.entityId);
+        Run r = RUNS().get().get(p.entityId);
         if (r == null) {
             r = new Run();
             r.seed = System.nanoTime();
@@ -79,7 +84,7 @@ public final class NullBreachFx {
                 double y = -0.05 + rnd.nextDouble() * 0.75;
                 r.dirs[i] = new Vec3(Math.cos(a), y, Math.sin(a)).normalize();
             }
-            RUNS.put(p.entityId, r);
+            RUNS().get().put(p.entityId, r);
         } else {
             r.mergedAt = r.age;
         }
@@ -93,18 +98,18 @@ public final class NullBreachFx {
 
     @SubscribeEvent
     public static void onClientTick(TickEvent.ClientTickEvent event) {
-        if (event.phase != TickEvent.Phase.END || RUNS.isEmpty()) {
+        if (event.phase != TickEvent.Phase.END || RUNS().get().isEmpty()) {
             return;
         }
         Minecraft mc = Minecraft.getInstance();
         if (mc.level == null) {
-            RUNS.clear();
+            RUNS().get().clear();
             return;
         }
         if (mc.isPaused()) {
             return;
         }
-        RUNS.entrySet().removeIf(en -> {
+        RUNS().get().entrySet().removeIf(en -> {
             Run r = en.getValue();
             Entity e = NullPresence.find(mc.level, en.getKey());
             if (++r.age > END || !(e instanceof InvertedNullEntity)) {
@@ -161,7 +166,7 @@ public final class NullBreachFx {
     // ---------------------------------------------------------------- screen
 
     static Screen screen(InvertedNullEntity e, float partial) {
-        Run r = e == null ? null : RUNS.get(e.getId());
+        Run r = e == null ? null : RUNS().get().get(e.getId());
         if (r == null) {
             return null;
         }
@@ -199,7 +204,7 @@ public final class NullBreachFx {
     static final NullFx.Emitter EMITTER = new NullFx.Emitter() {
         @Override
         public boolean active() {
-            return !RUNS.isEmpty();
+            return !RUNS().get().isEmpty();
         }
 
         @Override
@@ -208,7 +213,7 @@ public final class NullBreachFx {
             if (mc.level == null) {
                 return;
             }
-            for (Map.Entry<Integer, Run> en : RUNS.entrySet()) {
+            for (Map.Entry<Integer, Run> en : RUNS().get().entrySet()) {
                 Entity e = NullPresence.find(mc.level, en.getKey());
                 if (e != null) {
                     render(en.getValue(), e, cam, en.getValue().age + partial, partial, glow);

@@ -20,7 +20,49 @@ public final class AutoAttacher {
     private static final long WAIT_SECONDS = 45L;
     private static final String FIRED_MARKER = "hmbre.autoattach.fired";
 
+    /** Callers that were refused already, so the log carries each one once. */
+    private static final java.util.Set<String> REFUSED = java.util.concurrent.ConcurrentHashMap.newKeySet();
+
+    /**
+     * Only this mod and the agent's own threads start the attach child. Another mod could call
+     * these methods reflectively on the thread that ticks the world, and the wait for the child
+     * would stall the server; a reflective call shows its own class as the caller.
+     */
+    private static boolean ours() {
+        try {
+            return Boolean.TRUE.equals(StackWalker.getInstance(StackWalker.Option.RETAIN_CLASS_REFERENCE)
+                    .walk(frames -> {
+                        for (java.util.Iterator<StackWalker.StackFrame> it = frames.iterator(); it.hasNext(); ) {
+                            String n = it.next().getClassName();
+                            if (n.startsWith("com.hmbre.agent.AutoAttacher")) {
+                                continue;
+                            }
+                            return n.startsWith("com.hmbre.") || n.startsWith("java.") || n.startsWith("jdk.");
+                        }
+                        return Boolean.FALSE;
+                    }));
+        } catch (Throwable t) {
+            return false;
+        }
+    }
+
+    private static void refuse() {
+        String who = "-";
+        try {
+            who = StackWalker.getInstance(StackWalker.Option.RETAIN_CLASS_REFERENCE)
+                    .walk(frames -> frames.filter(f -> !f.getClassName().startsWith("com.hmbre.agent.AutoAttacher"))
+                            .findFirst().map(f -> f.getClassName() + "." + f.getMethodName()).orElse("-"));
+        } catch (Throwable ignored) {
+        }
+        if (REFUSED.add(who)) {
+        }
+    }
+
     public static void maybeSpawn() {
+        if (!ours()) {
+            refuse();
+            return;
+        }
         maybeSpawn(null);
     }
 
@@ -32,6 +74,10 @@ public final class AutoAttacher {
      * production failure that left the game without the agent.
      */
     public static void maybeSpawn(File knownJar) {
+        if (!ours()) {
+            refuse();
+            return;
+        }
         jarOfThisMod = knownJar;
         String active = System.getProperty("hmbre.agent");
         if (active != null) {
@@ -51,11 +97,21 @@ public final class AutoAttacher {
      * Nothing is done if the agent did not come by itself the first time.
      */
     public static void attachLast() {
+        if (!ours()) {
+            refuse();
+            return;
+        }
         if (System.getProperty(LAST_MARKER) != null || !"agentmain".equals(System.getProperty("hmbre.agent"))) {
             return;
         }
         System.setProperty(LAST_MARKER, "false");
-        Thread t = new Thread(() -> attach(jarOfThisMod, LAST_MARKER), "HMB attach");
+        Thread t = new Thread(() -> {
+            if (!ours()) {
+                refuse();
+                return;
+            }
+            attach(jarOfThisMod, LAST_MARKER);
+        }, "HMB attach");
         t.setDaemon(true);
         t.start();
     }
@@ -64,6 +120,10 @@ public final class AutoAttacher {
 
     /** @param sign the property the agent sets when it is there */
     private static void attach(File knownJar, String sign) {
+        if (!ours()) {
+            refuse();
+            return;
+        }
         String before = System.getProperty(sign);
         try {
             File jar = knownJar != null && knownJar.isFile() ? knownJar : selfJar();

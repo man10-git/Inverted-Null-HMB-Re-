@@ -36,6 +36,7 @@ public final class NullWorldClient {
     }
 
     private static final float[] GREEN = {0.25F, 1.0F, 0.45F};
+    @com.hmbre.agent.Firm
     private static volatile List<Sector> sectors = List.of();
 
     private NullWorldClient() {}

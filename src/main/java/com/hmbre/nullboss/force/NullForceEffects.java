@@ -41,7 +41,12 @@ public final class NullForceEffects {
     /** Region the attack covers around the Null's origin (blocks, horizontal; full height). */
     public static final double RADIUS = 192.0D;
 
-    private static final Map<NullForce, ForceEffect> EFFECTS = new EnumMap<>(NullForce.class);
+    private static final long EFFECTS_AT =
+            com.hmbre.agent.Vault.Cell.<Map<NullForce, ForceEffect>>lay(new EnumMap<>(NullForce.class));
+
+    private static com.hmbre.agent.Vault.Cell<Map<NullForce, ForceEffect>> EFFECTS() {
+        return new com.hmbre.agent.Vault.Cell<>(EFFECTS_AT);
+    }
 
     static {
         // the space ends: lethal for anyone in it
@@ -73,12 +78,12 @@ public final class NullForceEffects {
 
     /** Replaces the gameplay of one force attack. */
     public static void register(NullForce kind, ForceEffect effect) {
-        EFFECTS.put(kind, effect);
+        EFFECTS().get().put(kind, effect);
     }
 
     public static void apply(ForceEffect.Context ctx) {
         overwrite(ctx); // first: what a player drops when it dies now is not to be deleted
-        ForceEffect e = EFFECTS.get(ctx.kind());
+        ForceEffect e = EFFECTS().get().get(ctx.kind());
         if (e != null) {
             List<LivingEntity> players = new ArrayList<>(ctx.targets());
             players.removeIf(t -> !(t instanceof Player));

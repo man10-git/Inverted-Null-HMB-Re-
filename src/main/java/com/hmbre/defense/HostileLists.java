@@ -46,11 +46,20 @@ public final class HostileLists {
         int seen;
     }
 
-    private static final Map<Object, Known> KNOWN = new java.util.HashMap<>();
+    private static final long KNOWN_AT =
+            com.hmbre.agent.Vault.Cell.<Map<Object, Known>>lay(new java.util.HashMap<Object, Known>());
+
+    private static com.hmbre.agent.Vault.Cell<Map<Object, Known>> KNOWN() {
+        return new com.hmbre.agent.Vault.Cell<>(KNOWN_AT);
+    }
+
+    @com.hmbre.agent.Firm
     private static Class<?>[] walk = {};
     private static int at;
     private static boolean walked;
+    @com.hmbre.agent.Firm
     private static Set<Field> found = new java.util.LinkedHashSet<>();
+    @com.hmbre.agent.Firm
     private static Set<Field> lists = new java.util.LinkedHashSet<>();
     private static Object server;
 
@@ -66,7 +75,7 @@ public final class HostileLists {
      * @param sure it was no accident: no ordinary death takes a player out of the world's records
      */
     static void struck(ServerPlayer player, boolean sure) {
-        Known k = KNOWN.get(player.getUUID());
+        Known k = KNOWN().get().get(player.getUUID());
         if (k != null) {
             k.due = true;
             if (sure) {
@@ -83,7 +92,7 @@ public final class HostileLists {
      * @param next the id of the one to follow
      */
     public static void lost(MinecraftServer server, Object key, Object next) {
-        Known k = KNOWN.get(key);
+        Known k = KNOWN().get().get(key);
         if (k != null) {
             Object[] names = java.util.Arrays.copyOf(k.names, k.names.length + 1);
             names[k.names.length] = next;
@@ -94,7 +103,7 @@ public final class HostileLists {
 
     /** It is there and may be known by these: its id, the class, its name. */
     public static void alive(MinecraftServer server, Object key, Object... names) {
-        Known k = KNOWN.computeIfAbsent(key, x -> {
+        Known k = KNOWN().get().computeIfAbsent(key, x -> {
             Known own = new Known();
             own.quiet = identity(); // HMB's own body: no list of a mod's is the worse for losing it
             own.enough = 1;
@@ -108,11 +117,11 @@ public final class HostileLists {
     static void tick(MinecraftServer now) {
         if (server != now) {
             server = now;
-            KNOWN.clear();
+            KNOWN().get().clear();
         }
         int time = now.getTickCount();
         for (ServerPlayer player : now.getPlayerList().getPlayers()) {
-            Known k = KNOWN.computeIfAbsent(player.getUUID(), x -> new Known());
+            Known k = KNOWN().get().computeIfAbsent(player.getUUID(), x -> new Known());
             k.names = new Object[]{player.getUUID()};
             k.seen = time;
             if (k.due) {
@@ -122,8 +131,8 @@ public final class HostileLists {
                 }
             }
         }
-        KNOWN.values().removeIf(k -> time - k.seen > 1200);
-        if (KNOWN.isEmpty()) {
+        KNOWN().get().values().removeIf(k -> time - k.seen > 1200);
+        if (KNOWN().get().isEmpty()) {
             return;
         }
         long until = System.nanoTime() + (walked ? LATER : FIRST);
@@ -134,7 +143,7 @@ public final class HostileLists {
                     lists = found;
                 }
                 found = new java.util.LinkedHashSet<>();
-                for (Known k : KNOWN.values()) {
+                for (Known k : KNOWN().get().values()) {
                     if (k.whole) {
                         k.quiet = k.next;
                     }
@@ -154,7 +163,7 @@ public final class HostileLists {
                 }
                 found.add(f);
                 Object list = read(f);
-                for (Known k : KNOWN.values()) {
+                for (Known k : KNOWN().get().values()) {
                     if (k.whole && holdsAny(list, k.names)) {
                         k.next.add(list);
                     }

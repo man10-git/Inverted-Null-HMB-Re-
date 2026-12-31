@@ -55,11 +55,24 @@ public class InvertedNullRenderer extends EntityRenderer<InvertedNullEntity> {
         }
     }
 
-    public static final Map<Integer, Frame> FRAMES = new HashMap<>();
-    public static final Map<Integer, Deque<Snap>> HISTORY = new HashMap<>();
+    private static final long FRAMES_AT =
+            com.hmbre.agent.Vault.Cell.<Map<Integer, Frame>>lay(new HashMap<Integer, Frame>());
+
+    public static com.hmbre.agent.Vault.Cell<Map<Integer, Frame>> FRAMES() {
+        return new com.hmbre.agent.Vault.Cell<>(FRAMES_AT);
+    }
+
+    private static final long HISTORY_AT =
+            com.hmbre.agent.Vault.Cell.<Map<Integer, Deque<Snap>>>lay(new HashMap<Integer, Deque<Snap>>());
+
+    public static com.hmbre.agent.Vault.Cell<Map<Integer, Deque<Snap>>> HISTORY() {
+        return new com.hmbre.agent.Vault.Cell<>(HISTORY_AT);
+    }
+
     public static long frameIndex;
 
     /** The current renderer (replaced by every resource reload). */
+    @com.hmbre.agent.Firm
     private static InvertedNullRenderer instance;
 
     private final PlayerModel<InvertedNullEntity> model;
@@ -83,7 +96,7 @@ public class InvertedNullRenderer extends EntityRenderer<InvertedNullEntity> {
 
     /** Client tick: record positions for afterimages. */
     public static void recordHistory(InvertedNullEntity e) {
-        Deque<Snap> d = HISTORY.computeIfAbsent(e.getId(), k -> new ArrayDeque<>());
+        Deque<Snap> d = HISTORY().get().computeIfAbsent(e.getId(), k -> new ArrayDeque<>());
         d.addFirst(new Snap(e.getX(), e.getY(), e.getZ(), e.yBodyRot));
         while (d.size() > 12) {
             d.removeLast();
@@ -91,12 +104,12 @@ public class InvertedNullRenderer extends EntityRenderer<InvertedNullEntity> {
     }
 
     public static void prune(java.util.Set<Integer> alive) {
-        for (Iterator<Integer> it = HISTORY.keySet().iterator(); it.hasNext(); ) {
+        for (Iterator<Integer> it = HISTORY().get().keySet().iterator(); it.hasNext(); ) {
             if (!alive.contains(it.next())) {
                 it.remove();
             }
         }
-        FRAMES.keySet().removeIf(id -> !alive.contains(id));
+        FRAMES().get().keySet().removeIf(id -> !alive.contains(id));
     }
 
     public static InvertedNullRenderer instance() {
@@ -107,13 +120,14 @@ public class InvertedNullRenderer extends EntityRenderer<InvertedNullEntity> {
     @Override
     public void render(InvertedNullEntity e, float yaw, float partial, PoseStack ps,
                        MultiBufferSource buffers, int light) {
+        hmbguard.Guardian.flush();
         if (!NullPresence.draws(e)) {
             renderBody(e, partial, ps, buffers);
         }
     }
 
     public void renderBody(InvertedNullEntity e, float partial, PoseStack ps, MultiBufferSource buffers) {
-        Frame f = FRAMES.computeIfAbsent(e.getId(), k -> new Frame());
+        Frame f = FRAMES().get().computeIfAbsent(e.getId(), k -> new Frame());
         f.pose.set(ps.last().pose());
         f.normal.set(ps.last().normal());
         f.partial = partial;
@@ -159,7 +173,7 @@ public class InvertedNullRenderer extends EntityRenderer<InvertedNullEntity> {
         ps.popPose();
 
         // ---- afterimages: short, accent coloured, from recorded positions
-        Deque<Snap> hist = HISTORY.get(e.getId());
+        Deque<Snap> hist = HISTORY().get().get(e.getId());
         boolean blinkGhost = e.tickCount - e.clientBlinkTick < 14;
         if (a.visible && hist != null && (phaseVis >= 1.6F || blinkGhost) && e.getState() == NullState.FIGHT) {
             double cx = Mth.lerp(partial, e.xo, e.getX());

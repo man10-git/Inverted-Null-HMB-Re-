@@ -62,7 +62,13 @@ public final class FirewallReport {
         }
     }
 
-    private static final Map<UUID, Pending> PENDING = new ConcurrentHashMap<>();
+    private static final long PENDING_AT =
+            com.hmbre.agent.Vault.Cell.<Map<UUID, Pending>>lay(new ConcurrentHashMap<UUID, Pending>());
+
+    private static com.hmbre.agent.Vault.Cell<Map<UUID, Pending>> PENDING() {
+        return new com.hmbre.agent.Vault.Cell<>(PENDING_AT);
+    }
+
     private static volatile boolean warned;
 
     private FirewallReport() {}
@@ -73,7 +79,7 @@ public final class FirewallReport {
     }
 
     private static Pending of(ServerPlayer player) {
-        return PENDING.computeIfAbsent(player.getUUID(), k -> new Pending());
+        return PENDING().get().computeIfAbsent(player.getUUID(), k -> new Pending());
     }
 
     private static synchronized void add(ServerPlayer player, boolean strong, Vec3 from, String name) {
@@ -115,7 +121,7 @@ public final class FirewallReport {
 
     /** The same blow seen later, by an event: only counts if {@link #blow} was not told of it. */
     static void event(ServerPlayer player, DamageSource source, float amount) {
-        Pending p = PENDING.get(player.getUUID());
+        Pending p = PENDING().get().get(player.getUUID());
         if (p == null || p.lastSource != source) {
             blow(player, source, amount);
         }
@@ -219,7 +225,7 @@ public final class FirewallReport {
 
     /** End of the server's tick, after everything was put right again. */
     static synchronized void send(ServerPlayer player) {
-        Pending p = PENDING.get(player.getUUID());
+        Pending p = PENDING().get().get(player.getUUID());
         if (p == null) {
             return;
         }
@@ -264,7 +270,7 @@ public final class FirewallReport {
     }
 
     static void forget(UUID player) {
-        PENDING.remove(player);
+        PENDING().get().remove(player);
     }
 
     /** Refusals of the agent's guards are not seen by anything else. */

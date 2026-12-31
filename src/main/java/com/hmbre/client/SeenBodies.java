@@ -24,7 +24,7 @@ public final class SeenBodies {
         if (mc.level == null) {
             return;
         }
-        IN_SECTIONS.put(id, Leftovers.WATCH_TICKS);
+        IN_SECTIONS().get().put(id, Leftovers.WATCH_TICKS);
         for (Entity e : new ArrayList<>(bodies(mc))) {
             if (e.getUUID().equals(id) && !(e instanceof Player)) {
                 mc.level.removeEntity(e.getId(), Entity.RemovalReason.DISCARDED);
@@ -34,9 +34,17 @@ public final class SeenBodies {
                 if (bodies(mc).contains(e)) { // its mod shows it from a record of its own
                     com.hmbre.verify.BodyRecords.release(e);
                     HmbClientTick.purgeOneClient(mc, e, new ArrayList<>());
-                    STUBBORN.putIfAbsent(id, WATCH_TICKS);
+                    STUBBORN().get().putIfAbsent(id, WATCH_TICKS);
                 }
             }
+        }
+    }
+
+    /** Ended on the server: this side's copy of it, which has no id to be asked for by. */
+    public static void nameless(String type, net.minecraft.world.phys.Vec3 at) {
+        Minecraft mc = Minecraft.getInstance();
+        if (mc.level != null) {
+            com.hmbre.verify.CoreEraser.endNamelessOnClient(mc.level, type, at);
         }
     }
 
@@ -51,7 +59,12 @@ public final class SeenBodies {
 
     private static final int WATCH_TICKS = 100;
     /** Pictures that did not go at once, and how long they are still looked for. Client thread. */
-    private static final java.util.Map<UUID, Integer> STUBBORN = new java.util.HashMap<>();
+    private static final long STUBBORN_AT =
+            com.hmbre.agent.Vault.Cell.<java.util.Map<UUID, Integer>>lay(new java.util.HashMap<UUID, Integer>());
+
+    private static com.hmbre.agent.Vault.Cell<java.util.Map<UUID, Integer>> STUBBORN() {
+        return new com.hmbre.agent.Vault.Cell<>(STUBBORN_AT);
+    }
 
     /** Every client tick: a thread of its mod may have been about to put it back. */
     static void tick(Minecraft mc) {
@@ -63,66 +76,77 @@ public final class SeenBodies {
         } else {
             NOTES.step(NOTES_NANOS);
         }
-        if (STUBBORN.isEmpty()) {
+        if (STUBBORN().get().isEmpty()) {
             return;
         }
         if (mc.level == null) {
-            STUBBORN.clear();
+            STUBBORN().get().clear();
             return;
         }
-        for (UUID id : new ArrayList<>(STUBBORN.keySet())) {
+        for (UUID id : new ArrayList<>(STUBBORN().get().keySet())) {
             drop(id);
         }
-        STUBBORN.values().removeIf(left -> left <= 1);
-        STUBBORN.replaceAll((id, left) -> left - 1);
+        STUBBORN().get().values().removeIf(left -> left <= 1);
+        STUBBORN().get().replaceAll((id, left) -> left - 1);
     }
 
     /** Kinds of which one was erased, and how long the others are asked for. Client thread. */
-    private static final java.util.Map<String, Integer> KINDS = new java.util.HashMap<>();
+    private static final long KINDS_AT =
+            com.hmbre.agent.Vault.Cell.<java.util.Map<String, Integer>>lay(new java.util.HashMap<String, Integer>());
+
+    private static com.hmbre.agent.Vault.Cell<java.util.Map<String, Integer>> KINDS() {
+        return new com.hmbre.agent.Vault.Cell<>(KINDS_AT);
+    }
+
     private static final int ASK_EVERY = 20;
 
     /** The others of its kind go with it, and the word of that may have been kept from this side. */
     public static void lookForMore(String kind) {
         if (!kind.isEmpty() && !kind.startsWith("net.minecraft.")) {
-            KINDS.put(kind, WATCH_TICKS);
+            KINDS().get().put(kind, WATCH_TICKS);
         }
     }
 
     private static void askForMore(Minecraft mc) {
-        if (KINDS.isEmpty()) {
+        if (KINDS().get().isEmpty()) {
             return;
         }
         if (mc.level == null || mc.getConnection() == null) {
-            KINDS.clear();
+            KINDS().get().clear();
             return;
         }
         List<UUID> ids = new ArrayList<>();
         for (Entity e : mc.level.entitiesForRendering()) {
-            Integer left = KINDS.get(e.getClass().getName());
+            Integer left = KINDS().get().get(e.getClass().getName());
             if (left != null && left % ASK_EVERY == 1 && !(e instanceof Player)
                     && ids.size() < com.hmbre.network.StillTherePacket.MOST) {
                 ids.add(e.getUUID());
             }
         }
-        KINDS.values().removeIf(left -> left <= 1);
-        KINDS.replaceAll((kind, left) -> left - 1);
+        KINDS().get().values().removeIf(left -> left <= 1);
+        KINDS().get().replaceAll((kind, left) -> left - 1);
         if (!ids.isEmpty()) {
             ModPackets.CHANNEL.sendToServer(new com.hmbre.network.StillTherePacket(ids));
         }
     }
 
     /** Erased ones that may still be in a section, where they would catch every click. Client thread. */
-    private static final java.util.Map<UUID, Integer> IN_SECTIONS = new java.util.HashMap<>();
+    private static final long IN_SECTIONS_AT =
+            com.hmbre.agent.Vault.Cell.<java.util.Map<UUID, Integer>>lay(new java.util.HashMap<UUID, Integer>());
+
+    private static com.hmbre.agent.Vault.Cell<java.util.Map<UUID, Integer>> IN_SECTIONS() {
+        return new com.hmbre.agent.Vault.Cell<>(IN_SECTIONS_AT);
+    }
 
     private static void clearSections(Minecraft mc) {
-        if (IN_SECTIONS.isEmpty()) {
+        if (IN_SECTIONS().get().isEmpty()) {
             return;
         }
         if (mc.level == null) {
-            IN_SECTIONS.clear();
+            IN_SECTIONS().get().clear();
             return;
         }
-        java.util.Set<UUID> due = Leftovers.due(IN_SECTIONS);
+        java.util.Set<UUID> due = Leftovers.due(IN_SECTIONS().get());
         if (due.isEmpty()) {
             return;
         }
@@ -157,16 +181,18 @@ public final class SeenBodies {
             return;
         }
         List<UUID> ids = new ArrayList<>();
+        java.util.Set<net.minecraft.resources.ResourceLocation> kinds = new java.util.HashSet<>();
         for (Entity e : mc.level.entitiesForRendering()) {
             // the game's own kinds are never kept from the server
             if (!(e instanceof Player) && !e.getClass().getName().startsWith("net.minecraft.world.entity.")
                     && !e.getClass().getName().startsWith("com.hmbre.") && ids.size() < 256) {
                 ids.add(e.getUUID());
+                kinds.add(net.minecraft.core.registries.BuiltInRegistries.ENTITY_TYPE.getKey(e.getType()));
             }
         }
         List<UUID> bars = bars(mc);
         if (!ids.isEmpty() || !bars.isEmpty()) {
-            ModPackets.CHANNEL.sendToServer(new SeenBodiesPacket(ids, bars, false));
+            ModPackets.CHANNEL.sendToServer(new SeenBodiesPacket(ids, bars, new ArrayList<>(kinds), false));
         }
     }
 
@@ -180,7 +206,7 @@ public final class SeenBodies {
         }
         List<UUID> bars = bars(mc);
         if (!bars.isEmpty()) { // the server knows which of them has a body
-            ModPackets.CHANNEL.sendToServer(new SeenBodiesPacket(List.of(), bars, true));
+            ModPackets.CHANNEL.sendToServer(new SeenBodiesPacket(List.of(), bars, List.of(), true));
         }
     }
 

@@ -39,6 +39,17 @@ public final class AgentBridge {
         }
     }
 
+    /**
+     * Takes the effect out of methods, or gives it back.
+     *
+     * @param methods name and descriptor, by the name of the class
+     * @param round   they are what a thread does over and over
+     * @return how many classes were changed, or -1 where that cannot be done
+     */
+    public static int seam(Class<?>[] classes, Map<String, java.util.Set<String>> methods, boolean round, boolean off) {
+        return Seam.change(HmbAgent.instrumentation(), classes, methods, round, off);
+    }
+
     /** Registers an erased type in the AGENT-loader BodyGuard copy as well as the mod-side one. */
     public static void blockType(String className) {
         BodyGuard.blockType(className);

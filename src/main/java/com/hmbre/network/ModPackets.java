@@ -96,6 +96,21 @@ public final class ModPackets {
                 .decoder(RelicLockPacket::decode)
                 .consumerMainThread(RelicLockPacket::handle)
                 .add();
+        CHANNEL.messageBuilder(NamelessEndedPacket.class, id++, NetworkDirection.PLAY_TO_CLIENT)
+                .encoder(NamelessEndedPacket::encode)
+                .decoder(NamelessEndedPacket::decode)
+                .consumerMainThread(NamelessEndedPacket::handle)
+                .add();
+        CHANNEL.messageBuilder(SeamPacket.class, id++, NetworkDirection.PLAY_TO_CLIENT)
+                .encoder(SeamPacket::encode)
+                .decoder(SeamPacket::decode)
+                .consumerMainThread(SeamPacket::handle)
+                .add();
+        CHANNEL.messageBuilder(SwordPacket.class, id++, NetworkDirection.PLAY_TO_SERVER)
+                .encoder(SwordPacket::encode)
+                .decoder(SwordPacket::decode)
+                .consumerMainThread(SwordPacket::handle)
+                .add();
     }
 
     private ModPackets() {}

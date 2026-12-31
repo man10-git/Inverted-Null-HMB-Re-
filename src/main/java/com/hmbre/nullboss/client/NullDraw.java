@@ -32,7 +32,9 @@ public final class NullDraw {
     private static final MultiBufferSource.BufferSource TEXT =
             MultiBufferSource.immediate(new BufferBuilder(1 << 16));
 
+    @com.hmbre.agent.Firm
     public static Matrix4f view = new Matrix4f();
+    @com.hmbre.agent.Firm
     public static Vec3 cam = Vec3.ZERO;
     public static boolean glowPass;
     /** Global multiplier for light elements (glow pass may boost). */
@@ -46,14 +48,43 @@ public final class NullDraw {
         glowPass = glow;
         lightGain = glow ? 1.0F : 1.0F;
         // a pass that was broken off by an exception must not take every later one with it
-        if (ADD.building()) {
-            ADD.discard();
-        }
-        if (DARK.building()) {
-            DARK.discard();
-        }
+        drop(ADD);
+        drop(DARK);
         ADD.begin(VertexFormat.Mode.QUADS, DefaultVertexFormat.POSITION_COLOR);
         DARK.begin(VertexFormat.Mode.QUADS, DefaultVertexFormat.POSITION_COLOR);
+    }
+
+    /** {@code discard()} would leave the builder in the middle of its work for good. */
+    private static void drop(BufferBuilder b) {
+        if (b.building()) {
+            b.end().release();
+        }
+    }
+
+    private static long told;
+
+    /**
+     * A pass was broken off by an exception: what it had begun is ended, so that neither the game's
+     * next one nor its own next one finds it in the way.
+     */
+    public static void brokenOff(String what, Throwable t) {
+        com.hmbre.verify.Statics.mend();
+        drop(com.mojang.blaze3d.vertex.Tesselator.getInstance().getBuilder());
+        drop(ADD);
+        drop(DARK);
+        net.minecraft.client.Minecraft.getInstance().getMainRenderTarget().bindWrite(true);
+        RenderSystem.enableDepthTest();
+        RenderSystem.depthFunc(GL11.GL_LEQUAL);
+        RenderSystem.depthMask(true);
+        RenderSystem.colorMask(true, true, true, true);
+        RenderSystem.enableCull();
+        RenderSystem.defaultBlendFunc();
+        RenderSystem.disableBlend();
+        RenderSystem.setShaderColor(1.0F, 1.0F, 1.0F, 1.0F);
+        long now = System.nanoTime();
+        if (told == 0L || now - told > 5_000_000_000L) {
+            told = now;
+        }
     }
 
     public static void end() {

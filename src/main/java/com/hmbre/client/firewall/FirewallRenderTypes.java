@@ -9,7 +9,9 @@ import net.minecraft.client.renderer.ShaderInstance;
 
 /** Separate opaque, hologram and barrier render paths. Null shaders use vanilla fallbacks. */
 final class FirewallRenderTypes extends RenderStateShard {
+    @com.hmbre.agent.Firm
     static ShaderInstance hologramShader;
+    @com.hmbre.agent.Firm
     static ShaderInstance barrierShader;
 
     static final RenderType HOLOGRAM = RenderType.create(

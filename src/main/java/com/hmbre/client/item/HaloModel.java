@@ -52,9 +52,9 @@ public final class HaloModel extends BakedModelWrapper<BakedModel> {
         for (String name : ITEMS) {
             ModelResourceLocation key = new ModelResourceLocation(new ResourceLocation(HmbRe.MODID, name), "inventory");
             BakedModel m = models.get(key);
-            if (m != null && !(m instanceof HaloModel)) {
-                models.put(key, new HaloModel(m, name.equals("override"),
-                        name.equals("override") ? models.get(FULL) : null));
+            if (m != null && !(com.hmbre.guise.Guise.behind(m) instanceof HaloModel)) {
+                models.put(key, com.hmbre.guise.Guise.plain(BakedModel.class, new HaloModel(m, name.equals("override"),
+                        name.equals("override") ? models.get(FULL) : null)));
             }
         }
     }

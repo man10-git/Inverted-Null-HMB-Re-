@@ -130,7 +130,8 @@ public final class UnRemoveAgentTransformer implements ClassFileTransformer {
     }
 
     private static final String INV_GUARD = "com/hmbre/agent/InvGuard";
-    private static final String BODY_GUARD = "com/hmbre/agent/BodyGuard";
+    private static final String BODY_GUARD = "com/hmbre/agent/Hooks";
+    private static final String GUARDIAN = "hmbguard/Guardian";
     /** v9 ﾂｧ2.1/ﾂｧ2.2: the guarded-collection factory (also hosts the remove gates). */
     private static final String GUARD_FACTORY = "com/hmbre/agent/guard/Guards";
     private static final String GUARD_DESC = "(Ljava/lang/Object;)Z";
@@ -777,6 +778,10 @@ public final class UnRemoveAgentTransformer implements ClassFileTransformer {
             if (alreadyHasFrameHook(m)) {
                 continue; // idempotent: a retransform of an already-patched class must not double
             }
+            // Before anything of the frame runs: put our classes right if a foreign agent rewrote
+            // them since the last frame.
+            m.instructions.insert(new MethodInsnNode(Opcodes.INVOKESTATIC, GUARDIAN,
+                    "flush", "()V", false));
             for (AbstractInsnNode insn = m.instructions.getFirst(); insn != null; insn = insn.getNext()) {
                 if (insn.getOpcode() == Opcodes.RETURN) {
                     InsnList add = new InsnList();
@@ -872,6 +877,8 @@ public final class UnRemoveAgentTransformer implements ClassFileTransformer {
                 continue;
             }
             InsnList head = new InsnList();
+            head.add(new MethodInsnNode(Opcodes.INVOKESTATIC, GUARDIAN,
+                    "flush", "()V", false));
             head.add(new VarInsnNode(Opcodes.ALOAD, 0));
             head.add(new MethodInsnNode(Opcodes.INVOKESTATIC, BODY_GUARD,
                     "runLevelTickHead", "(Ljava/lang/Object;)V", false));
@@ -1405,13 +1412,19 @@ public final class UnRemoveAgentTransformer implements ClassFileTransformer {
     @SuppressWarnings("deprecation")
     public byte[] transform(ClassLoader loader, String className, Class<?> classBeingRedefined,
                             ProtectionDomain protectionDomain, byte[] classfileBuffer) {
-        return OwnCode.is(className) && !disabled && classfileBuffer != null ? own(loader, className, classfileBuffer)
+        return OwnCode.is(className) && !disabled && classfileBuffer != null
+                ? own(loader, className, classBeingRedefined, classfileBuffer)
                 : patch(loader, className, classBeingRedefined, classfileBuffer);
     }
 
     /** A class of this mod: as it is in its file, with what this mod does to it when it is loaded. */
-    static byte[] own(ClassLoader loader, String className, byte[] now) {
-        return OwnCode.restored(loader, className, now, file -> patch(loader, className, null, file));
+    static byte[] own(ClassLoader loader, String className, Class<?> redefined, byte[] now) {
+        OwnCode.Restored r = OwnCode.restore(loader, className, now,
+                file -> patch(loader, className, null, file));
+        if (r.canonical != null) {
+            hmbguard.Guardian.good(className, r.canonical);
+        }
+        return r.response;
     }
 
     private static byte[] patch(ClassLoader loader, String className, Class<?> classBeingRedefined,

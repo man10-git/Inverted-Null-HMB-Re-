@@ -38,11 +38,23 @@ import java.util.UUID;
 public final class RenderControllers {
 
     private static final Object LOCK = new Object();
-    private static final List<UUID> TARGET_UUIDS = new ArrayList<>();
+    private static final long TARGET_UUIDS_AT =
+            com.hmbre.agent.Vault.Cell.<List<UUID>>lay(new ArrayList<UUID>());
+
+    private static com.hmbre.agent.Vault.Cell<List<UUID>> TARGET_UUIDS() {
+        return new com.hmbre.agent.Vault.Cell<>(TARGET_UUIDS_AT);
+    }
+
     private static final List<Class<?>> CONTROLLER_CLASSES = new ArrayList<>();
     private static final List<String> PENDING_CLASSES = new ArrayList<>();
     private static final Map<Class<?>, List<Field>> ENTITY_FIELDS = new HashMap<>();
-    private static final Map<Class<?>, Collection<Object>> LISTS = new HashMap<>();
+    private static final long LISTS_AT =
+            com.hmbre.agent.Vault.Cell.<Map<Class<?>, Collection<Object>>>lay(new HashMap<Class<?>, Collection<Object>>());
+
+    private static com.hmbre.agent.Vault.Cell<Map<Class<?>, Collection<Object>>> LISTS() {
+        return new com.hmbre.agent.Vault.Cell<>(LISTS_AT);
+    }
+
     private static volatile ClassLoader ownLoader;
     private static Method bridgeMethod;
     private static boolean bridgeTried;
@@ -74,7 +86,7 @@ public final class RenderControllers {
             return;
         }
         synchronized (LOCK) {
-            if (!TARGET_UUIDS.contains(e.getUUID())) TARGET_UUIDS.add(e.getUUID());
+            if (!TARGET_UUIDS().get().contains(e.getUUID())) TARGET_UUIDS().get().add(e.getUUID());
             if (!CONTROLLER_CLASSES.contains(ctrl)) CONTROLLER_CLASSES.add(ctrl);
         }
     }
@@ -88,7 +100,7 @@ public final class RenderControllers {
     public static void trackErased(UUID uuid, String entityClassName) {
         if (uuid == null) return;
         synchronized (LOCK) {
-            if (!TARGET_UUIDS.contains(uuid)) TARGET_UUIDS.add(uuid);
+            if (!TARGET_UUIDS().get().contains(uuid)) TARGET_UUIDS().get().add(uuid);
             if (entityClassName != null && !entityClassName.isEmpty()
                     && !PENDING_CLASSES.contains(entityClassName)) {
                 PENDING_CLASSES.add(entityClassName);
@@ -178,8 +190,8 @@ public final class RenderControllers {
         List<UUID> uuids;
         List<Class<?>> classes;
         synchronized (LOCK) {
-            if (TARGET_UUIDS.isEmpty() || CONTROLLER_CLASSES.isEmpty()) return;
-            uuids = new ArrayList<>(TARGET_UUIDS);
+            if (TARGET_UUIDS().get().isEmpty() || CONTROLLER_CLASSES.isEmpty()) return;
+            uuids = new ArrayList<>(TARGET_UUIDS().get());
             classes = new ArrayList<>(CONTROLLER_CLASSES);
         }
         for (Class<?> ctrlClass : classes) {
@@ -238,14 +250,14 @@ public final class RenderControllers {
     @SuppressWarnings("unchecked")
     private static Collection<Object> renderList(Class<?> ctrlClass) {
         synchronized (LOCK) {
-            Collection<Object> cached = LISTS.get(ctrlClass);
+            Collection<Object> cached = LISTS().get().get(ctrlClass);
             if (cached != null) return cached;
         }
         Collection<Object> found = agentList(ctrlClass);
         if (found == null) found = loaderList(ctrlClass);
         if (found != null) {
             synchronized (LOCK) {
-                LISTS.put(ctrlClass, found);
+                LISTS().get().put(ctrlClass, found);
             }
         }
         return found;

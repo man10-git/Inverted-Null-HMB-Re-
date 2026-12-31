@@ -20,7 +20,13 @@ final class FirewallTrailManager {
     /** 帯の半幅(ブロック)。0.003 だと 3 人称距離で 1px 未満になり描画されないことがある。 */
     private static final float TRAIL_HALF_WIDTH = 0.02F;
     private static int debugCounter;
-    private static final Map<UUID, TrailSet> TRAILS = new HashMap<>();
+    private static final long TRAILS_AT =
+            com.hmbre.agent.Vault.Cell.<Map<UUID, TrailSet>>lay(new HashMap<UUID, TrailSet>());
+
+    private static com.hmbre.agent.Vault.Cell<Map<UUID, TrailSet>> TRAILS() {
+        return new com.hmbre.agent.Vault.Cell<>(TRAILS_AT);
+    }
+
     private static final Vector3f SCRATCH = new Vector3f();
 
     /** ワールド描画開始時のビュー行列(カメラ回転・ボブ込み)の逆行列。 */
@@ -36,7 +42,7 @@ final class FirewallTrailManager {
     static void record(com.mojang.blaze3d.vertex.PoseStack poseStack,
                        AbstractClientPlayer player, FirewallAccessoryModel model) {
         FirewallMotion.State motion = FirewallMotion.sample(player.getUUID());
-        TrailSet trails = TRAILS.computeIfAbsent(player.getUUID(), TrailSet::new);
+        TrailSet trails = TRAILS().get().computeIfAbsent(player.getUUID(), TrailSet::new);
         if (motion.speed() < 0.75F && motion.trailStrength() <= 0.0F) {
             trails.clear();
             return;
@@ -68,7 +74,7 @@ final class FirewallTrailManager {
         com.mojang.blaze3d.vertex.VertexConsumer consumer = buffers.getBuffer(FirewallRenderTypes.TRAIL);
         Matrix4f pose = poseStack.last().pose();
         debugQuads(consumer, pose, camera);
-        for (TrailSet trails : TRAILS.values()) {
+        for (TrailSet trails : TRAILS().get().values()) {
             FirewallMotion.State motion = FirewallMotion.sample(trails.playerId);
             float strength = motion.trailStrength();
             if (++debugCounter % 60 == 0) {
@@ -119,7 +125,7 @@ final class FirewallTrailManager {
                                    Matrix4f eventPose, Vec3 camera) {
         Matrix4f own = new Matrix4f(INV_VIEW).invert()
                 .translate((float) -camera.x, (float) -camera.y, (float) -camera.z);
-        for (TrailSet set : TRAILS.values()) {
+        for (TrailSet set : TRAILS().get().values()) {
             Trail trail = set.cores[0];
             if (trail.count == 0) continue;
             int i = trail.index(trail.count - 1);
@@ -144,7 +150,7 @@ final class FirewallTrailManager {
 
     static void tick(Minecraft minecraft) {
         if (minecraft.level == null) {
-            TRAILS.clear();
+            TRAILS().get().clear();
             return;
         }
         Set<UUID> equipped = new HashSet<>();
@@ -153,7 +159,7 @@ final class FirewallTrailManager {
                 equipped.add(player.getUUID());
             }
         }
-        TRAILS.keySet().removeIf(id -> !equipped.contains(id));
+        TRAILS().get().keySet().removeIf(id -> !equipped.contains(id));
     }
 
     private static final class TrailSet {

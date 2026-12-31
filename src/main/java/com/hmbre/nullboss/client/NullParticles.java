@@ -33,7 +33,12 @@ public final class NullParticles {
         float attract;
     }
 
-    private static final List<P> LIST = new ArrayList<>();
+    private static final long LIST_AT = com.hmbre.agent.Vault.Cell.<List<P>>lay(new ArrayList<P>());
+
+    private static com.hmbre.agent.Vault.Cell<List<P>> LIST() {
+        return new com.hmbre.agent.Vault.Cell<>(LIST_AT);
+    }
+
     private static final RandomSource RNG = RandomSource.create();
 
     private NullParticles() {}
@@ -60,8 +65,8 @@ public final class NullParticles {
         p.spinY = (RNG.nextFloat() - 0.5F) * 0.5F;
         p.spinZ = (RNG.nextFloat() - 0.5F) * 0.5F;
         p.glyph = RNG.nextBoolean() ? '0' : '1';
-        if (LIST.size() < (com.hmbre.config.HmbClientConfig.performance() ? 700 : 2500)) {
-            LIST.add(p);
+        if (LIST().get().size() < (com.hmbre.config.HmbClientConfig.performance() ? 700 : 2500)) {
+            LIST().get().add(p);
         }
         return p;
     }
@@ -78,7 +83,7 @@ public final class NullParticles {
     }
 
     public static void tick() {
-        Iterator<P> it = LIST.iterator();
+        Iterator<P> it = LIST().get().iterator();
         while (it.hasNext()) {
             P p = it.next();
             p.px = p.x;
@@ -109,16 +114,16 @@ public final class NullParticles {
     }
 
     public static int count() {
-        return LIST.size();
+        return LIST().get().size();
     }
 
     public static void clear() {
-        LIST.clear();
+        LIST().get().clear();
     }
 
     public static void render(float partial) {
         Vec3 cam = NullDraw.cam;
-        for (P p : LIST) {
+        for (P p : LIST().get()) {
             float life = (p.age + partial) / p.life;
             if (life >= 1.0F) {
                 continue;

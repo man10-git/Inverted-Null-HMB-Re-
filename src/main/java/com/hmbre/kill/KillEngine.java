@@ -14,8 +14,16 @@ import java.util.HashSet;
 public final class KillEngine {
 
     /** Classes the user has erased at least once (used to flag same-type respawns). */
-    private static final Set<String> ERASED_TYPES =
-            Collections.synchronizedSet(new HashSet<>());
+    private static final long ERASED_TYPES_AT =
+            com.hmbre.agent.Vault.Cell.<Set<String>>lay(Collections.synchronizedSet(new HashSet<>()));
+
+    private static com.hmbre.agent.Vault.Cell<Set<String>> ERASED_TYPES() {
+        return new com.hmbre.agent.Vault.Cell<>(ERASED_TYPES_AT);
+    }
+
+    private static Set<String> erasedTypes() {
+        return ERASED_TYPES().get();
+    }
 
     /**
      * Simple-name mirror of {@link #ERASED_TYPES}. A mod's coremod may inject duplicate reference
@@ -25,8 +33,16 @@ public final class KillEngine {
      * on some launches" disappear. Registration stays mod-private/boss oriented, so the simple
      * names in this set are unique obfuscated identifiers, never vanilla class names.
      */
-    private static final Set<String> ERASED_SIMPLE_TYPES =
-            Collections.synchronizedSet(new HashSet<>());
+    private static final long ERASED_SIMPLE_TYPES_AT =
+            com.hmbre.agent.Vault.Cell.<Set<String>>lay(Collections.synchronizedSet(new HashSet<>()));
+
+    private static com.hmbre.agent.Vault.Cell<Set<String>> ERASED_SIMPLE_TYPES() {
+        return new com.hmbre.agent.Vault.Cell<>(ERASED_SIMPLE_TYPES_AT);
+    }
+
+    private static Set<String> erasedSimpleTypes() {
+        return ERASED_SIMPLE_TYPES().get();
+    }
 
     private static final ClassValue<String> SIMPLE_NAME = new ClassValue<>() {
         @Override
@@ -45,10 +61,14 @@ public final class KillEngine {
     };
 
     public static void noteErasedType(Entity e) {
+        if (com.hmbre.verify.GenericSparringMob.spared(e)) {
+            return;
+        }
         if (e == null) return;
         String name = CLASS_NAME.get(e.getClass());
-        ERASED_TYPES.add(name);
-        ERASED_SIMPLE_TYPES.add(SIMPLE_NAME.get(e.getClass()));
+        erasedTypes().add(name);
+        erasedSimpleTypes().add(SIMPLE_NAME.get(e.getClass()));
+        com.hmbre.verify.Seams.erased(e.getClass());
         // The agent refuses this class at the Forge-bypass insertion point too; without this
         // mirror a boss that respawns via PersistentEntitySectionManager.addNewEntityWithoutEvent
         // never fires EntityJoinLevelEvent and keeps coming back.
@@ -69,6 +89,18 @@ public final class KillEngine {
         }
     }
 
+    /** The same for a kind that was ended when the game ran last, and of which there is no body yet. */
+    public static void banType(String name) {
+        erasedTypes().add(name);
+        com.hmbre.agent.BodyGuard.blockType(name);
+        try {
+            Class.forName("com.hmbre.agent.AgentBridge", true, ClassLoader.getSystemClassLoader())
+                    .getMethod("blockType", String.class).invoke(null, name);
+        } catch (Throwable ignored) {
+            // no agent
+        }
+    }
+
     /**
      * Un-erases a single class. Used by the sparring-dummy watchdog: if the player ever pressed K
      * on a dummy, its whole class became type-erased, which silently blocked every future dummy
@@ -79,8 +111,8 @@ public final class KillEngine {
             return false;
         }
         String name = CLASS_NAME.get(type);
-        boolean removed = ERASED_TYPES.remove(name);
-        ERASED_SIMPLE_TYPES.remove(SIMPLE_NAME.get(type));
+        boolean removed = erasedTypes().remove(name);
+        erasedSimpleTypes().remove(SIMPLE_NAME.get(type));
         com.hmbre.verify.DeepErase.unban(type);
         com.hmbre.agent.BodyGuard.unblockType(name);
         return removed;
@@ -100,12 +132,13 @@ public final class KillEngine {
     }
 
     public static boolean isErasedType(Entity e) {
-        return e != null && (ERASED_TYPES.contains(CLASS_NAME.get(e.getClass()))
-                || ERASED_SIMPLE_TYPES.contains(SIMPLE_NAME.get(e.getClass())));
+        return e != null && !(e instanceof com.hmbre.verify.GenericSparringMob m && m.selfDriven())
+                && (erasedTypes().contains(CLASS_NAME.get(e.getClass()))
+                || erasedSimpleTypes().contains(SIMPLE_NAME.get(e.getClass())));
     }
 
     public static boolean isErasedTypeName(String name) {
-        return ERASED_TYPES.contains(name);
+        return erasedTypes().contains(name);
     }
 
     /**
@@ -113,11 +146,14 @@ public final class KillEngine {
      * attribute destruction.
      */
     public static void prepareDeath(Entity target) {
+        if (com.hmbre.verify.GenericSparringMob.spared(target)) {
+            return;
+        }
         // What moves the body goes first, or it makes a new one.
         BodyDrivers.release(target);
         if (target != null && isUnkillable(target)) {
             String name = target.getClass().getName();
-            ERASED_TYPES.add(name);
+            erasedTypes().add(name);
             com.hmbre.agent.BodyGuard.blockType(name);
         }
         DeathRegistry.add(target);

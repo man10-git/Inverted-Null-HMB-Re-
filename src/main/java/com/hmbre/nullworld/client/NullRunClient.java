@@ -33,7 +33,11 @@ public final class NullRunClient {
         float oy;
     }
 
-    private static final List<Fx> FX = new ArrayList<>();
+    private static final long FX_AT = com.hmbre.agent.Vault.Cell.<List<Fx>>lay(new ArrayList<Fx>());
+
+    private static com.hmbre.agent.Vault.Cell<List<Fx>> FX() {
+        return new com.hmbre.agent.Vault.Cell<>(FX_AT);
+    }
 
     private NullRunClient() {}
 
@@ -59,18 +63,18 @@ public final class NullRunClient {
             NullFx.addScreenGlitch(0.35F);
         }
         if (p.type == NullRunFxPacket.HALT) {
-            FX.removeIf(o -> o.type != NullRunFxPacket.HALT);
+            FX().get().removeIf(o -> o.type != NullRunFxPacket.HALT);
             NullFx.addScreenGlitch(0.8F);
         }
-        FX.add(f);
+        FX().get().add(f);
     }
 
     static void clear() {
-        FX.clear();
+        FX().get().clear();
     }
 
     static boolean active() {
-        return !FX.isEmpty();
+        return !FX().get().isEmpty();
     }
 
     private static float[] accent() {
@@ -87,13 +91,13 @@ public final class NullRunClient {
     }
 
     static void draw(float partial) {
-        if (FX.isEmpty()) {
+        if (FX().get().isEmpty()) {
             return;
         }
         float now = NullFx.clientTicks() + partial;
-        FX.removeIf(f -> now - f.start > life(f) + 1);
+        FX().get().removeIf(f -> now - f.start > life(f) + 1);
         float[] acc = accent();
-        for (Fx f : new ArrayList<>(FX)) {
+        for (Fx f : new ArrayList<>(FX().get())) {
             float t = now - f.start;
             switch (f.type) {
                 case NullRunFxPacket.EYES_NEAR -> eyesNear(f, t, acc);

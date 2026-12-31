@@ -1,6 +1,7 @@
 package com.hmbre.defense;
 
 import com.hmbre.HmbRe;
+import com.hmbre.guise.Guise;
 import com.hmbre.util.LoadedClasses;
 import com.hmbre.util.OwnerClasses;
 import com.hmbre.util.RawReflect;
@@ -52,6 +53,8 @@ public final class WorldHold {
     private static final Field RECORDER = field("f_177872_");
     private static final Method WAIT = method("m_130012_");
     private static final Method HAVE_TIME = method("m_129960_");
+    private static final Method IN_A_TASK = ObfuscationReflectionHelper.findMethod(
+            net.minecraft.util.thread.ReentrantBlockableEventLoop.class, "m_18767_");
 
     private WorldHold() {}
 
@@ -108,8 +111,8 @@ public final class WorldHold {
         MinecraftServer server = event.getServer();
         if (event.phase == TickEvent.Phase.END && server != null && !server.isDedicatedServer()) {
             try {
-                if (RECORDER.get(server) instanceof MetricsRecorder now && !(now instanceof Watch)) {
-                    RECORDER.set(server, new Watch(server, now));
+                if (RECORDER.get(server) instanceof MetricsRecorder now && !(Guise.behind(now) instanceof Watch)) {
+                    RECORDER.set(server, Guise.plain(MetricsRecorder.class, new Watch(server, now)));
                 }
             } catch (IllegalAccessException ignored) {
                 // the event of the end is there, too
@@ -128,6 +131,9 @@ public final class WorldHold {
         while (!server.isRunning() && isHeld(server)) {
             try {
                 keepOpen(server);
+                if ((boolean) IN_A_TASK.invoke(server)) {
+                    return; // the server is still at work below this: that goes on by itself
+                }
                 goOn(server);
             } catch (ReflectiveOperationException e) {
                 try {
@@ -157,6 +163,9 @@ public final class WorldHold {
 
     /** What {@code MinecraftServer.runServer} does between start and end. */
     private static void goOn(MinecraftServer server) throws ReflectiveOperationException {
+        if ((boolean) IN_A_TASK.invoke(server)) {
+            return; // it would wait for its next tick for ever
+        }
         BooleanSupplier time = () -> {
             try {
                 return (boolean) HAVE_TIME.invoke(server);

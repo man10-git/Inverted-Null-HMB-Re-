@@ -23,7 +23,12 @@ import java.util.UUID;
 /** Registry of active state-locks and the per-tick enforcer that re-asserts the lock. */
 public final class DefenseManager {
 
-    private static final Map<UUID, DefenseState> STATES = new HashMap<>();
+    private static final long STATES_AT =
+            com.hmbre.agent.Vault.Cell.<Map<UUID, DefenseState>>lay(new HashMap<UUID, DefenseState>());
+
+    private static com.hmbre.agent.Vault.Cell<Map<UUID, DefenseState>> STATES() {
+        return new com.hmbre.agent.Vault.Cell<>(STATES_AT);
+    }
 
     private static void activate(ServerPlayer player, DefenseState.Mode mode, boolean byFirewall) {
         DefenseState s = new DefenseState();
@@ -37,7 +42,7 @@ public final class DefenseManager {
         sanitize(player);
         s.snapshot(player);
         Attackers.begin(player, s);
-        STATES.put(player.getUUID(), s);
+        STATES().get().put(player.getUUID(), s);
         VeiledGameMode.set(player, Attackers.any());
         armGuards();
         tell(player);
@@ -125,7 +130,7 @@ public final class DefenseManager {
         // isolated from the server's real health while dead-locked).
         player.connection.send(new ClientboundSetHealthPacket(player.getHealth(),
                 player.getFoodData().getFoodLevel(), player.getFoodData().getSaturationLevel()));
-        STATES.remove(player.getUUID());
+        STATES().get().remove(player.getUUID());
         armGuards();
         tell(player);
     }
@@ -145,7 +150,7 @@ public final class DefenseManager {
     private static void armGuards() {
         boolean body = false;
         boolean inventory = false;
-        for (DefenseState st : STATES.values()) {
+        for (DefenseState st : STATES().get().values()) {
             body |= st.active;
             inventory |= st.active && st.inventoryLock;
         }
@@ -161,13 +166,13 @@ public final class DefenseManager {
 
     /** The active state for a player, or null when the defense is off. */
     public static DefenseState get(Player player) {
-        DefenseState st = STATES.get(player.getUUID());
+        DefenseState st = STATES().get().get(player.getUUID());
         return (st != null && st.active) ? st : null;
     }
 
     /** Currently active states (used by the fake-player eraser). */
     public static java.util.Collection<DefenseState> activeStates() {
-        return STATES.values();
+        return STATES().get().values();
     }
 
     public static boolean isActive(Player player) {
@@ -175,7 +180,7 @@ public final class DefenseManager {
     }
 
     public static void clear(Player player) {
-        STATES.remove(player.getUUID());
+        STATES().get().remove(player.getUUID());
         armGuards();
     }
 
@@ -189,13 +194,13 @@ public final class DefenseManager {
         if (!(replacement instanceof ServerPlayer fresh)) {
             return;
         }
-        DefenseState st = STATES.get(original.getUUID());
+        DefenseState st = STATES().get().get(original.getUUID());
         if (st == null || !st.active) {
             return;
         }
         DefenseState.Mode mode = st.mode;
         // Re-arm on the new body: rebuild the snapshot from its actual state.
-        STATES.remove(original.getUUID());
+        STATES().get().remove(original.getUUID());
         DefenseState next = new DefenseState();
         next.active = true;
         next.mode = mode;
@@ -214,7 +219,7 @@ public final class DefenseManager {
             next.snapshot(fresh);
             next.lockedHealth = Math.max(next.lockedHealth, st.lockedHealth);
             Attackers.begin(fresh, next);
-            STATES.put(fresh.getUUID(), next);
+            STATES().get().put(fresh.getUUID(), next);
             armGuards();
         } catch (Throwable t) {
             armGuards();
@@ -417,7 +422,7 @@ public final class DefenseManager {
 
     /** Last moment before this level tells the clients; a mod may have come in since the tick began. */
     static void levelTicks(net.minecraft.world.level.Level level) {
-        if (STATES.isEmpty() || level.getServer() == null) {
+        if (STATES().get().isEmpty() || level.getServer() == null) {
             return;
         }
         for (ServerPlayer player : new ArrayList<>(level.getServer().getPlayerList().getPlayers())) {
@@ -495,10 +500,32 @@ public final class DefenseManager {
                 st.dying = false;
             }
         }
-        if (!STATES.isEmpty()) {
+        if (!STATES().get().isEmpty()) {
             Attackers.tick(server);
             for (ServerPlayer player : new ArrayList<>(server.getPlayerList().getPlayers())) {
                 FirewallReport.send(player);
+            }
+        }
+    }
+
+    /** Around everything other mods do at the end of the player's tick, or of the level's. */
+    static void pins(ServerPlayer player, boolean level, boolean begin) {
+        DefenseState st = get(player);
+        if (st == null) {
+            return;
+        }
+        Pins pins = level ? st.levelPins : st.ownPins;
+        if (begin) {
+            pins.begin(player);
+        } else if (pins.end(player)) {
+            FirewallReport.interference(player, "Entity.setPos()");
+        }
+    }
+
+    static void levelPins(net.minecraft.world.level.Level level, boolean begin) {
+        if (!STATES().get().isEmpty() && level instanceof net.minecraft.server.level.ServerLevel here) {
+            for (ServerPlayer player : new ArrayList<>(here.players())) {
+                pins(player, true, begin);
             }
         }
     }

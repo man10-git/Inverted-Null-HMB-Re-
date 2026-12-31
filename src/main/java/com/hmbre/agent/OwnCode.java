@@ -7,8 +7,11 @@ import org.objectweb.asm.tree.ClassNode;
 import org.objectweb.asm.tree.MethodNode;
 
 import java.io.InputStream;
+import java.util.Arrays;
 import java.util.HashMap;
 import java.util.Map;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.UnaryOperator;
 
 /**
@@ -19,10 +22,20 @@ import java.util.function.UnaryOperator;
  * interest: the body of every method that is in the file is taken from there. What the platform has
  * added to a class (methods, fields, constructors) stays, so the shape of a loaded class never
  * changes.</p>
+ *
+ * <p>The file bytes and the guarded version are read once per class and the code a class should
+ * have is remembered, so looking at hundreds of classes again (every retransformation of them)
+ * costs a byte comparison instead of a trip through the class loader for each.</p>
  */
 final class OwnCode {
 
     private static final String OURS = "com/hmbre/";
+
+    private static final Map<String, byte[]> GUARDED = new ConcurrentHashMap<>();
+    private static final Set<String> NONE = ConcurrentHashMap.newKeySet();
+    private static final Map<String, byte[]> CANONICAL = new ConcurrentHashMap<>();
+    /** The raw bytes a class was seen with when CANONICAL was worked out (a retransformation hands those back). */
+    private static final Map<String, byte[]> RAW = new ConcurrentHashMap<>();
 
     private OwnCode() {}
 
@@ -30,28 +43,76 @@ final class OwnCode {
         return className != null && className.startsWith(OURS);
     }
 
+    /** What a transformer is to answer with, and the code the class should have. */
+    static final class Restored {
+        final byte[] response;
+        final byte[] canonical;
+
+        Restored(byte[] response, byte[] canonical) {
+            this.response = response;
+            this.canonical = canonical;
+        }
+    }
+
     /**
      * @param guards what this mod itself does to its classes when they are loaded
-     * @return the class as it should be, or null if it is
+     * @return response: the class as it should be, or null if it is; canonical: the code the
+     *         class should have (null when unknown)
      */
-    static byte[] restored(ClassLoader loader, String className, byte[] now, UnaryOperator<byte[]> guards) {
-        try {
-            byte[] file = file(loader, className);
-            if (file == null) {
-                return null; // made at run time
+    static Restored restore(ClassLoader loader, String className, byte[] now, UnaryOperator<byte[]> guards) {
+        byte[] known = CANONICAL.get(className);
+        if (known != null) {
+            if (Arrays.equals(known, now)) {
+                return new Restored(null, known);
             }
-            byte[] guarded = guards.apply(file);
+            byte[] raw = RAW.get(className);
+            if (raw != null && Arrays.equals(raw, now)) {
+                return new Restored(known, known);
+            }
+        }
+        try {
+            byte[] guarded = guarded(loader, className, guards);
+            if (guarded == null) {
+                return new Restored(null, known); // made at run time
+            }
             ClassNode node = read(now);
-            boolean changed = put(read(guarded == null ? file : guarded), node);
+            boolean changed = put(read(guarded), node);
             if (!changed) {
-                return null;
+                byte[] same = now.clone();
+                CANONICAL.put(className, same);
+                RAW.put(className, now.clone());
+                return new Restored(null, same);
             }
             ClassWriter out = new ClassWriter(0);
             node.accept(out);
-            return out.toByteArray();
+            byte[] canonical = out.toByteArray();
+            CANONICAL.put(className, canonical);
+            RAW.put(className, now.clone());
+            return new Restored(canonical, canonical);
         } catch (Throwable t) {
-            return null; // as good as it was
+            return new Restored(null, known); // as good as it was
         }
+    }
+
+    private static byte[] guarded(ClassLoader loader, String className, UnaryOperator<byte[]> guards) {
+        byte[] g = GUARDED.get(className);
+        if (g != null || NONE.contains(className)) {
+            return g;
+        }
+        byte[] file;
+        try {
+            file = file(loader, className);
+        } catch (Throwable t) {
+            return null; // not that it has no file: try again next time
+        }
+        if (file == null) {
+            NONE.add(className);
+            return null;
+        }
+        byte[] patched = guards.apply(file);
+        g = patched == null ? file : patched;
+        byte[] prev = GUARDED.putIfAbsent(className, g);
+        return prev != null ? prev : g;
     }
 
     private static boolean put(ClassNode right, ClassNode node) {

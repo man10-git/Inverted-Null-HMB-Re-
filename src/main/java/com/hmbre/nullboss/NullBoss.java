@@ -33,7 +33,7 @@ public final class NullBoss {
             ENTITIES.register("inverted_null", () -> EntityType.Builder
                     .of(InvertedNullEntity::new, MobCategory.MONSTER)
                     .sized(0.6F, 1.8F)
-                    .clientTrackingRange(16)
+                    .clientTrackingRange(InvertedNullEntity.TRACKING)
                     .updateInterval(1)
                     .fireImmune()
                     .build(HmbRe.MODID + ":inverted_null"));
@@ -43,7 +43,7 @@ public final class NullBoss {
             ENTITIES.register("debug_null", () -> EntityType.Builder
                     .<DebugNullEntity>of(DebugNullEntity::new, MobCategory.MONSTER)
                     .sized(0.6F, 1.8F)
-                    .clientTrackingRange(16)
+                    .clientTrackingRange(InvertedNullEntity.TRACKING)
                     .updateInterval(1)
                     .fireImmune()
                     .build(HmbRe.MODID + ":debug_null"));
@@ -77,6 +77,12 @@ public final class NullBoss {
     public static final RegistryObject<Item> NULL_HALO =
             ITEMS.register("null_halo", () -> new NullHaloItem(new Item.Properties().stacksTo(1)
                     .rarity(net.minecraft.world.item.Rarity.EPIC).fireResistant()));
+
+    /** Everything is registered: what makes a Null is noted down where nobody can delete it. */
+    public static void remember() {
+        com.hmbre.verify.Kinds.remember(INVERTED_NULL.get());
+        com.hmbre.verify.Kinds.remember(DEBUG_NULL.get());
+    }
 
     public static void register(IEventBus modBus) {
         ENTITIES.register(modBus);

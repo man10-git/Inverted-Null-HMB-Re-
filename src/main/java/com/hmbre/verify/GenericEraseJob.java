@@ -29,7 +29,12 @@ public final class GenericEraseJob {
         }
     }
 
-    private static final List<Job> JOBS = new CopyOnWriteArrayList<>();
+    private static final long JOBS_AT =
+            com.hmbre.agent.Vault.Cell.<List<Job>>lay(new CopyOnWriteArrayList<Job>());
+
+    private static com.hmbre.agent.Vault.Cell<List<Job>> JOBS() {
+        return new com.hmbre.agent.Vault.Cell<>(JOBS_AT);
+    }
 
     /**
      * Starts a job that ALSO sweeps by class. Some bosses are not revived by UUID - they
@@ -39,6 +44,9 @@ public final class GenericEraseJob {
      * bosses. Only classes from a non-game loader are eligible, so vanilla mobs are never swept.
      */
     public static void start(UUID id, Class<?> targetClass) {
+        if (com.hmbre.verify.GenericSparringMob.spared(id)) {
+            return;
+        }
         if (id == null) {
             return;
         }
@@ -53,12 +61,12 @@ public final class GenericEraseJob {
             }
         } catch (Throwable ignored) {
         }
-        JOBS.add(job);
+        JOBS().get().add(job);
     }
 
     /** Called once per server tick (END, lowest priority). */
     public static void tick(MinecraftServer server) {
-        if (server == null || JOBS.isEmpty()) {
+        if (server == null || JOBS().get().isEmpty()) {
             return;
         }
         // Snapshot the currently active jobs, then remove finished ones from the list - NEVER via
@@ -66,7 +74,7 @@ public final class GenericEraseJob {
         // UnsupportedOperationException). That throw aborted the whole tick handler every tick, so
         // the target was never kept erased.
         try {
-            for (Job job : JOBS) {
+            for (Job job : JOBS().get()) {
                 try {
                     tickJob(server, job);
                 } catch (Throwable ignored) {
@@ -121,7 +129,7 @@ public final class GenericEraseJob {
             }
         }
         if (--job.remaining <= 0) {
-            JOBS.remove(job);
+            JOBS().get().remove(job);
         }
     }
 

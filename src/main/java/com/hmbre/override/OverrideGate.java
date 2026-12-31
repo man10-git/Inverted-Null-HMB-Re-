@@ -37,8 +37,16 @@ public final class OverrideGate {
 
     private static final StackWalker WALKER = StackWalker.getInstance(
             Set.of(StackWalker.Option.RETAIN_CLASS_REFERENCE, StackWalker.Option.SHOW_HIDDEN_FRAMES));
-    private static final Set<Ticket> TICKETS =
-            Collections.synchronizedSet(Collections.newSetFromMap(new IdentityHashMap<>()));
+    private static final long TICKETS_AT =
+            com.hmbre.agent.Vault.Cell.<Set<Ticket>>lay(Collections.synchronizedSet(Collections.newSetFromMap(new IdentityHashMap<>())));
+
+    private static com.hmbre.agent.Vault.Cell<Set<Ticket>> TICKETS() {
+        return new com.hmbre.agent.Vault.Cell<>(TICKETS_AT);
+    }
+
+    private static Set<Ticket> tickets() {
+        return TICKETS().get();
+    }
     private static final ThreadLocal<Boolean> OPEN = new ThreadLocal<>();
 
     private OverrideGate() {}
@@ -54,13 +62,13 @@ public final class OverrideGate {
             return null;
         }
         Ticket t = new Ticket();
-        TICKETS.add(t);
+        tickets().add(t);
         return t;
     }
 
     /** Uses the pass up and runs {@code action} with the gate open. */
     public static void redeem(Ticket ticket, Action action) {
-        if (ticket == null || !TICKETS.remove(ticket) || !calledFromHmb()) {
+        if (ticket == null || !tickets().remove(ticket) || !calledFromHmb()) {
             return;
         }
         OPEN.set(Boolean.TRUE);
@@ -72,7 +80,7 @@ public final class OverrideGate {
     }
 
     public static void drop(Ticket ticket) {
-        TICKETS.remove(ticket);
+        tickets().remove(ticket);
     }
 
     /**
@@ -126,7 +134,13 @@ public final class OverrideGate {
         return refused == null;
     }
 
-    private static boolean own(Class<?> c) {
+    /** Neither HMB nor the game nor a library: code of another mod. */
+    public static boolean ofAMod(Class<?> c) {
+        return !own(c) && !jdk(c) && !platform(c);
+    }
+
+    /** A class of this mod, also one made for a lambda in it. */
+    public static boolean own(Class<?> c) {
         return c.getModule() == OverrideGate.class.getModule()
                 && c.getClassLoader() == OverrideGate.class.getClassLoader();
     }

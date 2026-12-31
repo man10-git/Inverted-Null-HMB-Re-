@@ -52,8 +52,15 @@ public final class EventAnchor {
             this.listener = new IEventListener() {
                 @Override
                 public void invoke(Event event) {
-                    KeptBus.given(event, Anchored.this);
-                    call.invoke(event);
+                    try {
+                        com.hmbre.verify.Statics.glance();
+                        KeptBus.given(event, Anchored.this);
+                        call.invoke(event);
+                    } catch (OutOfMemoryError | ThreadDeath e) {
+                        throw e;
+                    } catch (Throwable e) {
+                        failed(call, e);
+                    }
                 }
 
                 @Override
@@ -64,12 +71,45 @@ public final class EventAnchor {
         }
     }
 
-    private static final Map<Class<?>, List<Anchored>> BY_EVENT = new java.util.concurrent.ConcurrentHashMap<>();
+    private static final long BY_EVENT_AT =
+            com.hmbre.agent.Vault.Cell.<Map<Class<?>, List<Anchored>>>lay(new java.util.concurrent.ConcurrentHashMap<>());
+
+    private static com.hmbre.agent.Vault.Cell<Map<Class<?>, List<Anchored>>> BY_EVENT() {
+        return new com.hmbre.agent.Vault.Cell<>(BY_EVENT_AT);
+    }
+
+    private static Map<Class<?>, List<Anchored>> byEvent() {
+        return BY_EVENT().get();
+    }
+
+    /**
+     * Things were taken away or exchanged under a handler's hands. That is no reason for the game to
+     * end: what is this mod's own is put back, and the next event finds it in order.
+     */
+    private static void failed(Object call, Throwable e) {
+        try {
+            com.hmbre.verify.Statics.mend();
+            com.hmbre.verify.GenericSparringMob.setAllRight();
+        } catch (RuntimeException | LinkageError | StackOverflowError again) {
+            // not in order yet; whatever comes next tries again
+        }
+    }
+
+    /** Runs something of this mod that the game calls by another way than an event. */
+    public static void steadily(Object what, Runnable work) {
+        try {
+            work.run();
+        } catch (OutOfMemoryError | ThreadDeath e) {
+            throw e;
+        } catch (Throwable e) {
+            failed(what, e);
+        }
+    }
 
     /** Gives the handlers an event that the bus kept from them. */
     static void deliver(Event event, java.util.Set<Object> given) {
-        for (Anchored a : BY_EVENT.computeIfAbsent(event.getClass(), c -> {
-            List<Anchored> out = new ArrayList<>(ANCHORED);
+        for (Anchored a : byEvent().computeIfAbsent(event.getClass(), c -> {
+            List<Anchored> out = new ArrayList<>(anchored());
             out.removeIf(x -> !x.type.isAssignableFrom(c));
             out.sort(java.util.Comparator.comparing(x -> x.priority));
             return out;
@@ -80,7 +120,17 @@ public final class EventAnchor {
         }
     }
 
-    private static final List<Anchored> ANCHORED = new CopyOnWriteArrayList<>();
+    private static final long ANCHORED_AT =
+            com.hmbre.agent.Vault.Cell.<List<Anchored>>lay(new CopyOnWriteArrayList<>());
+
+    private static com.hmbre.agent.Vault.Cell<List<Anchored>> ANCHORED() {
+        return new com.hmbre.agent.Vault.Cell<>(ANCHORED_AT);
+    }
+
+    private static List<Anchored> anchored() {
+        return ANCHORED().get();
+    }
+    @com.hmbre.agent.Firm
     private static Field canceled;
     private static Object busSeen;
     private static int busId = -1;
@@ -99,11 +149,12 @@ public final class EventAnchor {
         event.enqueueWork(com.hmbre.item.RelicLock::install);
         event.enqueueWork(com.hmbre.nullboss.NullDomain::install);
         event.enqueueWork(com.hmbre.nullboss.NullSummon::install);
+        event.enqueueWork(com.hmbre.nullboss.NullBoss::remember);
     }
 
     /** Handlers currently held (diagnostics and tests). */
     public static int size() {
-        return ANCHORED.size();
+        return anchored().size();
     }
 
     private static void anchorAll() {
@@ -123,8 +174,8 @@ public final class EventAnchor {
                 for (Anchored a : own) {
                     a.list.register(id, a.priority, a.listener);
                 }
-                ANCHORED.addAll(own);
-                BY_EVENT.clear();
+                anchored().addAll(own);
+                byEvent().clear();
             }
         } catch (Throwable t) {
         }
@@ -162,8 +213,8 @@ public final class EventAnchor {
                 }
             });
             a.list.register(busId(MinecraftForge.EVENT_BUS), a.priority, a.listener);
-            ANCHORED.add(a);
-            BY_EVENT.clear();
+            anchored().add(a);
+            byEvent().clear();
         } catch (Throwable t) {
         }
     }
@@ -201,16 +252,21 @@ public final class EventAnchor {
         }
     }
 
+    /** A boss is gone: if its mod had put a bus of its own in place of Forge's, that may go with it. */
+    public static void busMayGo() {
+        KeptBus.ask();
+    }
+
     /** Puts back every handler that is missing. */
     public static void verify() {
-        if (ANCHORED.isEmpty()) {
+        if (anchored().isEmpty()) {
             return;
         }
         try {
             KeptBus.check();
             int id = busId(MinecraftForge.EVENT_BUS);
             int n = 0;
-            for (Anchored a : ANCHORED) {
+            for (Anchored a : anchored()) {
                 if (!attached(a, id)) {
                     a.list.register(id, a.priority, a.listener);
                     n++;
@@ -263,6 +319,7 @@ public final class EventAnchor {
 
         @Override
         public void invoke(Event event) {
+            hmbguard.Guardian.flush();
             if (event.isCancelable() && event.isCanceled() && !this.receiveCanceled) {
                 return;
             }

@@ -14,11 +14,16 @@ import java.util.UUID;
 
 /** Spawns real Minecraft particles around the accessory instead of rendering attached particle cubes. */
 final class FirewallParticleSpawner {
-    private static final Map<UUID, Long> NEXT_SPAWN = new HashMap<>();
+    private static final long NEXT_SPAWN_AT =
+            com.hmbre.agent.Vault.Cell.<Map<UUID, Long>>lay(new HashMap<UUID, Long>());
+
+    private static com.hmbre.agent.Vault.Cell<Map<UUID, Long>> NEXT_SPAWN() {
+        return new com.hmbre.agent.Vault.Cell<>(NEXT_SPAWN_AT);
+    }
 
     static void tick(Minecraft minecraft) {
         if (minecraft.level == null) {
-            NEXT_SPAWN.clear();
+            NEXT_SPAWN().get().clear();
             return;
         }
         long gameTime = minecraft.level.getGameTime();
@@ -26,14 +31,14 @@ final class FirewallParticleSpawner {
         for (AbstractClientPlayer player : minecraft.level.players()) {
             UUID id = player.getUUID();
             if (!player.getItemBySlot(EquipmentSlot.CHEST).is(HmbItems.FIREWALL.get())) {
-                NEXT_SPAWN.remove(id);
+                NEXT_SPAWN().get().remove(id);
                 continue;
             }
-            long next = NEXT_SPAWN.getOrDefault(id, 0L);
+            long next = NEXT_SPAWN().get().getOrDefault(id, 0L);
             if (gameTime < next) continue;
             FirewallEffect effect = FirewallClientEffects.get(id, time);
             boolean strong = effect != null && effect.type == FirewallVisualPacket.Type.STRONGATTACK;
-            NEXT_SPAWN.put(id, gameTime + (strong ? 2L : effect == null ? 3L : 2L));
+            NEXT_SPAWN().get().put(id, gameTime + (strong ? 2L : effect == null ? 3L : 2L));
             int count = strong ? 6 : effect == null ? 3 : 4;
             for (int index = 0; index < count; index++) {
                 spawn(minecraft, player);

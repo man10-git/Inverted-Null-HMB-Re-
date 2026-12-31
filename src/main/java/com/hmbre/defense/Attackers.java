@@ -39,23 +39,35 @@ final class Attackers {
             "java.", "jdk.", "sun.", "com.hmbre.", "org.spongepowered.", "cpw.mods."};
 
     /** Beginnings of their package names. */
-    static final Set<String> KNOWN = ConcurrentHashMap.newKeySet();
+    private static final long KNOWN_AT =
+            com.hmbre.agent.Vault.Cell.<Set<String>>lay(ConcurrentHashMap.newKeySet());
+
+    static com.hmbre.agent.Vault.Cell<Set<String>> KNOWN() {
+        return new com.hmbre.agent.Vault.Cell<>(KNOWN_AT);
+    }
+
     static final Map<Class<?>, Boolean> ASKED = new ConcurrentHashMap<>();
 
     /** Bodies of a mod: how often a kind was looked at, and when next. */
-    private static final Map<String, int[]> KINDS = new HashMap<>();
+    private static final long KINDS_AT =
+            com.hmbre.agent.Vault.Cell.<Map<String, int[]>>lay(new HashMap<String, int[]>());
+
+    private static com.hmbre.agent.Vault.Cell<Map<String, int[]>> KINDS() {
+        return new com.hmbre.agent.Vault.Cell<>(KINDS_AT);
+    }
+
     private static final int LOOKS = 4;
 
     private Attackers() {}
 
     static boolean any() {
-        return !KNOWN.isEmpty();
+        return !KNOWN().get().isEmpty();
     }
 
     static boolean isAttacker(Class<?> c) {
-        return !KNOWN.isEmpty() && ASKED.computeIfAbsent(c, k -> {
+        return !KNOWN().get().isEmpty() && ASKED.computeIfAbsent(c, k -> {
             String name = k.getName();
-            return !notAMod(name) && KNOWN.stream().anyMatch(name::startsWith);
+            return !notAMod(name) && KNOWN().get().stream().anyMatch(name::startsWith);
         });
     }
 
@@ -147,7 +159,7 @@ final class Attackers {
             if (e == null || e instanceof Player || notAMod(e.getClass().getName()) || isAttacker(e.getClass())) {
                 continue;
             }
-            int[] look = KINDS.computeIfAbsent(OwnerClasses.plainName(e.getClass()), k -> new int[]{0, 0});
+            int[] look = KINDS().get().computeIfAbsent(OwnerClasses.plainName(e.getClass()), k -> new int[]{0, 0});
             if (look[0] >= LOOKS || e.tickCount < 2 || look[1] > now && look[1] - now < 400) {
                 continue;
             }
@@ -170,7 +182,7 @@ final class Attackers {
             }
         }
         found.removeIf(p -> notAMod(p) || p.isEmpty());
-        if (KNOWN.addAll(found)) {
+        if (KNOWN().get().addAll(found)) {
             ASKED.clear();
         }
     }

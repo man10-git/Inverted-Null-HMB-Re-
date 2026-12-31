@@ -51,7 +51,13 @@ public final class NullAnalysisFx {
         int mergedAt = -100;
     }
 
-    private static final List<Popup> LIST = new ArrayList<>();
+    private static final long LIST_AT =
+            com.hmbre.agent.Vault.Cell.<List<Popup>>lay(new ArrayList<Popup>());
+
+    private static com.hmbre.agent.Vault.Cell<List<Popup>> LIST() {
+        return new com.hmbre.agent.Vault.Cell<>(LIST_AT);
+    }
+
     private static int slotCounter;
 
     private NullAnalysisFx() {}
@@ -67,7 +73,7 @@ public final class NullAnalysisFx {
         }
         // a display of the same kind that is still being shown absorbs the new notice: a spammed
         // attack keeps ONE analysis that counts up instead of stacking dozens of them
-        for (Popup q : LIST) {
+        for (Popup q : LIST().get()) {
             if (q.entityId == p.entityId && q.kind == p.kind && q.age < crumbleStart(q) - 2) {
                 q.count += p.count;
                 q.value += p.value;
@@ -115,9 +121,9 @@ public final class NullAnalysisFx {
             NullFx.addScreenGlitch(0.5F);
         }
         build(pp);
-        LIST.add(pp);
-        while (LIST.size() > 10) {
-            LIST.remove(0);
+        LIST().get().add(pp);
+        while (LIST().get().size() > 10) {
+            LIST().get().remove(0);
         }
     }
 
@@ -188,7 +194,7 @@ public final class NullAnalysisFx {
     }
 
     public static void clear() {
-        LIST.clear();
+        LIST().get().clear();
     }
 
     // ---------------------------------------------------------------- layout
@@ -230,10 +236,10 @@ public final class NullAnalysisFx {
     public static void tick() {
         Minecraft mc = Minecraft.getInstance();
         if (mc.level == null) {
-            LIST.clear();
+            LIST().get().clear();
             return;
         }
-        for (Iterator<Popup> it = LIST.iterator(); it.hasNext(); ) {
+        for (Iterator<Popup> it = LIST().get().iterator(); it.hasNext(); ) {
             Popup p = it.next();
             p.age++;
             Entity e = NullPresence.find(mc.level, p.entityId);
@@ -280,7 +286,7 @@ public final class NullAnalysisFx {
         if (mc.level == null) {
             return;
         }
-        for (Popup p : LIST) {
+        for (Popup p : LIST().get()) {
             Entity e = NullPresence.find(mc.level, p.entityId);
             if (e == null) {
                 continue;

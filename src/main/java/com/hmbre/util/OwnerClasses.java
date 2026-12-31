@@ -101,6 +101,9 @@ public final class OwnerClasses {
         return loaded.isEmpty() ? of(member) : loaded.toArray(new Class<?>[0]);
     }
 
+    /** Trying again would fail again, and the loader writes the whole story into the log every time. */
+    private static final Set<String> UNLOADABLE = ConcurrentHashMap.newKeySet();
+
     public static Class<?>[] of(Class<?> member) {
         Set<Class<?>> out = new LinkedHashSet<>();
         try {
@@ -116,13 +119,17 @@ public final class OwnerClasses {
                     if (n.toLowerCase(Locale.ROOT).contains("mixin")) {
                         continue; // never meant to be loaded as a class
                     }
+                    if (UNLOADABLE.contains(n)) {
+                        continue;
+                    }
                     try {
                         Class<?> type = Class.forName(n, false, member.getClassLoader());
                         if (initialised(type)) {
                             out.add(type);
                         }
-                    } catch (Throwable ignored) {
+                    } catch (Throwable absent) {
                         // e.g. a class for the other side, or one that needs an absent mod
+                        UNLOADABLE.add(n);
                     }
                 }
             }

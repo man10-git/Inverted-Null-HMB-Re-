@@ -25,7 +25,16 @@ public final class NullSummon {
     private static final int FRESH = 1000;
 
     /** Server thread only. */
-    private static final List<ItemEntity> THROWN = new ArrayList<>();
+    private static final long THROWN_AT =
+            com.hmbre.agent.Vault.Cell.<List<ItemEntity>>lay(new ArrayList<>());
+
+    private static com.hmbre.agent.Vault.Cell<List<ItemEntity>> THROWN() {
+        return new com.hmbre.agent.Vault.Cell<>(THROWN_AT);
+    }
+
+    private static List<ItemEntity> thrown() {
+        return THROWN().get();
+    }
 
     private NullSummon() {}
 
@@ -33,12 +42,12 @@ public final class NullSummon {
         EventAnchor.anchor(ItemTossEvent.class, EventPriority.LOWEST, event -> {
             if (event.getEntity().level() instanceof ServerLevel level && !NullWorld.isNullWorld(level)
                     && isCall(event.getEntity().getItem())) {
-                THROWN.add(event.getEntity());
+                thrown().add(event.getEntity());
             }
         });
         EventAnchor.anchor(TickEvent.ServerTickEvent.class, EventPriority.NORMAL, event -> {
-            if (event.phase == TickEvent.Phase.END && !THROWN.isEmpty()) {
-                THROWN.removeIf(NullSummon::landed);
+            if (event.phase == TickEvent.Phase.END && !thrown().isEmpty()) {
+                thrown().removeIf(NullSummon::landed);
             }
         });
     }
@@ -69,6 +78,6 @@ public final class NullSummon {
     }
 
     public static void clear() {
-        THROWN.clear();
+        thrown().clear();
     }
 }

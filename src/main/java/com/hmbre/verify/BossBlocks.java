@@ -39,6 +39,7 @@ import java.util.Set;
 final class BossBlocks {
 
     private static final int MOST = 64;
+    private static final int MOST_LISTED = 1024;
     /** Gone for this long: its mod does not set it again. */
     private static final int CLEAR_TICKS = 40;
     private static final int LIMIT_TICKS = 200;
@@ -72,7 +73,11 @@ final class BossBlocks {
     }
 
     /** Server thread only. */
-    private static final List<Job> JOBS = new ArrayList<>();
+    private static final long JOBS_AT = com.hmbre.agent.Vault.Cell.<List<Job>>lay(new ArrayList<Job>());
+
+    private static com.hmbre.agent.Vault.Cell<List<Job>> JOBS() {
+        return new com.hmbre.agent.Vault.Cell<>(JOBS_AT);
+    }
 
     private BossBlocks() {}
 
@@ -85,6 +90,37 @@ final class BossBlocks {
             }
         }
         return out;
+    }
+
+    /** The places on the lists of a record. */
+    private static Set<BlockPos> listedIn(Object record) {
+        Set<BlockPos> out = new LinkedHashSet<>();
+        for (Class<?> c = record.getClass(); c != null && !CoreEraser.foreign(c); c = c.getSuperclass()) {
+            for (Field f : RawReflect.fields(c)) {
+                Object v = Modifier.isStatic(f.getModifiers()) ? null : CoreEraser.get(f, record);
+                Object[] all = v instanceof java.util.Map<?, ?> map ? map.keySet().toArray()
+                        : v instanceof java.util.Collection<?> list ? list.toArray() : v instanceof Object[] array ? array : new Object[0];
+                for (Object o : all) {
+                    if (o instanceof BlockPos p && out.size() < MOST_LISTED) {
+                        out.add(p.immutable());
+                    }
+                }
+            }
+        }
+        return out;
+    }
+
+    /**
+     * To be called while a record that is known to be nothing but the boss still has its lists: what
+     * its mod has set at the places on them belongs to the boss, whether there is an item for it or not.
+     */
+    static void takeListed(ServerLevel level, Object record) {
+        Set<String> mods = modsOf(record.getClass());
+        Set<BlockPos> theirs = listedIn(record);
+        theirs.removeIf(p -> !level.isLoaded(p) || !belongs(level.getBlockState(p), mods));
+        if (!theirs.isEmpty()) {
+            JOBS().get().add(new Job(level, theirs, mods));
+        }
     }
 
     static Set<String> modsOf(Class<?> member) {
@@ -155,7 +191,7 @@ final class BossBlocks {
     private static void take(ServerLevel level, Set<BlockPos> places, Set<String> mods) {
         Set<BlockPos> parts = partsAt(level, places, mods);
         if (!parts.isEmpty()) {
-            JOBS.add(new Job(level, parts, mods));
+            JOBS().get().add(new Job(level, parts, mods));
         }
         letGo(level, places, mods);
     }
@@ -163,7 +199,7 @@ final class BossBlocks {
     /** One block that is known to be the boss, whatever it is. */
     static void takeOne(ServerLevel level, BlockPos pos, Set<String> mods) {
         if (level.isLoaded(pos) && belongs(level.getBlockState(pos), mods)) {
-            JOBS.add(new Job(level, Set.of(pos.immutable()), mods));
+            JOBS().get().add(new Job(level, Set.of(pos.immutable()), mods));
         }
         letGo(level, Set.of(pos), mods);
     }
@@ -187,7 +223,7 @@ final class BossBlocks {
     }
 
     static void tick() {
-        for (Iterator<Job> it = JOBS.iterator(); it.hasNext(); ) {
+        for (Iterator<Job> it = JOBS().get().iterator(); it.hasNext(); ) {
             Job job = it.next();
             job.age++;
             boolean left = false;
@@ -221,6 +257,6 @@ final class BossBlocks {
     }
 
     static void clear() {
-        JOBS.clear();
+        JOBS().get().clear();
     }
 }

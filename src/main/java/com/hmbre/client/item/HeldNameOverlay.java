@@ -20,6 +20,7 @@ import net.minecraftforge.fml.common.Mod;
 public final class HeldNameOverlay {
 
     private static Item item;
+    @com.hmbre.agent.Firm
     private static String name = "";
     private static long since;
 

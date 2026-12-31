@@ -45,7 +45,13 @@ public final class NullGauntlet {
         }
     }
 
-    private static final Map<UUID, State> STATES = new HashMap<>();
+    private static final long STATES_AT =
+            com.hmbre.agent.Vault.Cell.<Map<UUID, State>>lay(new HashMap<UUID, State>());
+
+    private static com.hmbre.agent.Vault.Cell<Map<UUID, State>> STATES() {
+        return new com.hmbre.agent.Vault.Cell<>(STATES_AT);
+    }
+
     private static final float STRIKE_R = 2.0F;
     private static final float STRIKE_DAMAGE = 6.0F;
     private static final int BEAM_LEN = 8;
@@ -53,7 +59,7 @@ public final class NullGauntlet {
     private NullGauntlet() {}
 
     static void reset(ServerPlayer sp) {
-        STATES.remove(sp.getUUID());
+        STATES().get().remove(sp.getUUID());
     }
 
     private static void fx(ServerPlayer sp, byte type, Vec3 pos, Vec3 aux, int dur) {
@@ -65,7 +71,7 @@ public final class NullGauntlet {
     }
 
     static void tick(ServerPlayer sp, ServerLevel level, NullRun run) {
-        State st = STATES.computeIfAbsent(sp.getUUID(), k -> new State());
+        State st = STATES().get().computeIfAbsent(sp.getUUID(), k -> new State());
         long now = level.getGameTime();
         if (run.tickGaps(level, now)) {
             NullWorldData.get(level).setDirty();

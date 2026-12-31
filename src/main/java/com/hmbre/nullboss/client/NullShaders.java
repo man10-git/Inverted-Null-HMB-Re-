@@ -19,14 +19,23 @@ import java.util.function.Consumer;
  */
 @Mod.EventBusSubscriber(modid = HmbRe.MODID, value = Dist.CLIENT, bus = Mod.EventBusSubscriber.Bus.MOD)
 public final class NullShaders {
+    @com.hmbre.agent.Firm
     public static ShaderInstance cyber;
+    @com.hmbre.agent.Firm
     public static ShaderInstance blur;
+    @com.hmbre.agent.Firm
     public static ShaderInstance bloom;
+    @com.hmbre.agent.Firm
     public static ShaderInstance screen;
+    @com.hmbre.agent.Firm
     public static ShaderInstance body;
+    @com.hmbre.agent.Firm
     public static ShaderInstance bodyGlow;
+    @com.hmbre.agent.Firm
     public static ShaderInstance punch;
+    @com.hmbre.agent.Firm
     public static ShaderInstance pit;
+    @com.hmbre.agent.Firm
     public static ShaderInstance overrideDebug;
 
     public static boolean ready() {

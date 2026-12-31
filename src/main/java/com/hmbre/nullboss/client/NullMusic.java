@@ -1,6 +1,7 @@
 package com.hmbre.nullboss.client;
 
 import com.hmbre.HmbRe;
+import com.hmbre.agent.Vault;
 import com.hmbre.nullboss.InvertedNullEntity;
 import com.hmbre.nullboss.NullState;
 import com.hmbre.nullworld.client.NullWorldClient;
@@ -51,9 +52,20 @@ public final class NullMusic {
     private static final int FADE_OUT = 30;
     private static final int FADE_OUT_END = 80;
 
-    private static final List<Track> TRACKS = new ArrayList<>();
+    /** In the vault: lost from here a track would play on for ever, with a second one over it. */
+    private static final long TRACKS_AT = Vault.Cell.<List<Track>>lay(new ArrayList<>());
+    private static final long NOW_AT = Vault.Cell.<Track>lay(null);
+
+    private static Vault.Cell<List<Track>> TRACKS() {
+        return new Vault.Cell<>(TRACKS_AT);
+    }
+
+    private static Vault.Cell<Track> NOW() {
+        return new Vault.Cell<>(NOW_AT);
+    }
+
+    @com.hmbre.agent.Firm
     private static Cue cue = Cue.NONE;
-    private static Track current;
     private static int emergeFor = -1;
     private static int retry;
     private static boolean worldHigh;
@@ -76,16 +88,16 @@ public final class NullMusic {
         Cue want = decide();
         if (want != cue) {
             switchTo(mc, want);
-        } else if (current != null && !mc.getSoundManager().isActive(current.sound) && cue.loop && --retry <= 0) {
+        } else if (NOW().get() != null && !mc.getSoundManager().isActive(NOW().get().sound) && cue.loop && --retry <= 0) {
             // stopped from outside (/stopsound, sound reload): bring the loop back
             retry = 40;
-            TRACKS.remove(current);
-            current = new Track(cue, 1.0F);
-            mc.getSoundManager().play(current.sound);
-            TRACKS.add(current);
+            TRACKS().get().remove(NOW().get());
+            NOW().set(new Track(cue, 1.0F));
+            mc.getSoundManager().play(NOW().get().sound);
+            TRACKS().get().add(NOW().get());
         }
-        TRACKS.forEach(Track::tick);
-        TRACKS.removeIf(t -> t.silent() || !mc.getSoundManager().isActive(t.sound) && t != current);
+        TRACKS().get().forEach(Track::tick);
+        TRACKS().get().removeIf(t -> t.silent() || !mc.getSoundManager().isActive(t.sound) && t != NOW().get());
         if (cue != Cue.NONE) {
             mc.getMusicManager().stopPlaying();
         }
@@ -132,28 +144,28 @@ public final class NullMusic {
     private static void switchTo(Minecraft mc, Cue want) {
         // EMERGE runs straight into the fight: hand over fast, the drop is on the fight track
         int out = want == Cue.NONE ? FADE_OUT_END : (cue == Cue.EMERGE ? 8 : FADE_OUT);
-        for (Track t : TRACKS) {
+        for (Track t : TRACKS().get()) {
             t.fadeTo(0.0F, out);
         }
         cue = want;
-        current = null;
+        NOW().set(null);
         if (want != Cue.NONE) {
-            boolean hard = want == Cue.FIGHT1 && TRACKS.stream().anyMatch(t -> t.cue == Cue.EMERGE);
-            current = new Track(want, hard ? 1.0F : 0.0F);
-            current.fadeTo(1.0F, FADE_IN);
-            mc.getSoundManager().play(current.sound);
-            TRACKS.add(current);
+            boolean hard = want == Cue.FIGHT1 && TRACKS().get().stream().anyMatch(t -> t.cue == Cue.EMERGE);
+            NOW().set(new Track(want, hard ? 1.0F : 0.0F));
+            NOW().get().fadeTo(1.0F, FADE_IN);
+            mc.getSoundManager().play(NOW().get().sound);
+            TRACKS().get().add(NOW().get());
             retry = 40;
         }
     }
 
     private static void stopAll() {
         Minecraft mc = Minecraft.getInstance();
-        for (Track t : TRACKS) {
+        for (Track t : TRACKS().get()) {
             mc.getSoundManager().stop(t.sound);
         }
-        TRACKS.clear();
-        current = null;
+        TRACKS().get().clear();
+        NOW().set(null);
         cue = Cue.NONE;
         emergeFor = -1;
         worldHigh = false;

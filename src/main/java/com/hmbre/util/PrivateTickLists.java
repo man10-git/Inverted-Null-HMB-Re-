@@ -30,6 +30,7 @@ public final class PrivateTickLists {
     /** Re-scan interval: lists created late are found within this window. */
     private static final long RESCAN_NANOS = 2_000_000_000L;
 
+    @com.hmbre.agent.Firm
     private static volatile EntityTickList[] cache = new EntityTickList[0];
     private static volatile long nextScanNanos;
     /** Guard against overlapping scans (server thread + watchdog thread). */
@@ -90,6 +91,9 @@ public final class PrivateTickLists {
         }
     }
 
+    /** Looking for new lists may take one part in so many of the time. */
+    private static final int SHARE = 50;
+
     /** The discovered lists, refreshing the cache on the cooldown (or when it was empty). */
     private static EntityTickList[] lists() {
         EntityTickList[] cur = cache;
@@ -108,6 +112,8 @@ public final class PrivateTickLists {
             }
             nextScanNanos = now + (LoadedClasses.agent() || READER.done() ? RESCAN_NANOS : 50_000_000L);
             EntityTickList[] found = scan();
+            // while somebody keeps rewriting classes the list of them takes long to come: not all the time then
+            nextScanNanos = Math.max(nextScanNanos, now + (System.nanoTime() - now) * SHARE);
             cache = found;
             return found;
         }

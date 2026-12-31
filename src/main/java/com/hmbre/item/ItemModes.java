@@ -15,12 +15,17 @@ import java.util.function.Supplier;
 public final class ItemModes {
 
     private static final Packet NONE = new Packet(false, false, false, false);
-    private static final Map<UUID, Packet> MODES = new ConcurrentHashMap<>();
+    private static final long MODES_AT =
+            com.hmbre.agent.Vault.Cell.<Map<UUID, Packet>>lay(new ConcurrentHashMap<UUID, Packet>());
+
+    private static com.hmbre.agent.Vault.Cell<Map<UUID, Packet>> MODES() {
+        return new com.hmbre.agent.Vault.Cell<>(MODES_AT);
+    }
 
     private ItemModes() {}
 
     private static Packet get(Entity player) {
-        return player == null ? NONE : MODES.getOrDefault(player.getUUID(), NONE);
+        return player == null ? NONE : MODES().get().getOrDefault(player.getUUID(), NONE);
     }
 
     /** OVERRIDE: search the owning mod and keep the body from being revived. */
@@ -44,7 +49,7 @@ public final class ItemModes {
     }
 
     public static void set(ServerPlayer player, Packet modes) {
-        MODES.put(player.getUUID(), modes);
+        MODES().get().put(player.getUUID(), modes);
         DefenseManager.firewallInventory(player, modes.inventoryLock);
     }
 

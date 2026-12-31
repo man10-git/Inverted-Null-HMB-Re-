@@ -59,7 +59,8 @@ import java.util.UUID;
  *
  * <p>A boss that never had a body is found by {@link BodilessBosses} and ended here as well. It need
  * not be kept in a list: its mod may hold it in a field, or be it itself, with its save data. Such
- * places are put back to what they are without a boss.</p>
+ * places are put back to what they are without a boss. If its mod puts it back from a copy that names
+ * nobody, that copy goes with it ({@link MaskedCopies}).</p>
  */
 public final class CoreEraser {
 
@@ -166,10 +167,26 @@ public final class CoreEraser {
     private record Pending(ServerLevel level, Entity body) {}
 
     /** Stand-ins turned away at the door; their boss is ended after the tick, not in the middle of it. */
-    private static final List<Pending> PENDING = new ArrayList<>();
+    private static final long PENDING_AT =
+            com.hmbre.agent.Vault.Cell.<List<Pending>>lay(new ArrayList<Pending>());
 
-    private static final Map<UUID, Integer> LOOKED_AT = new java.util.HashMap<>();
-    private static final Map<UUID, Integer> CAME_BACK = new java.util.HashMap<>();
+    private static com.hmbre.agent.Vault.Cell<List<Pending>> PENDING() {
+        return new com.hmbre.agent.Vault.Cell<>(PENDING_AT);
+    }
+
+    private static final long LOOKED_AT_AT =
+            com.hmbre.agent.Vault.Cell.<Map<UUID, Integer>>lay(new java.util.HashMap<UUID, Integer>());
+
+    private static com.hmbre.agent.Vault.Cell<Map<UUID, Integer>> LOOKED_AT() {
+        return new com.hmbre.agent.Vault.Cell<>(LOOKED_AT_AT);
+    }
+
+    private static final long CAME_BACK_AT =
+            com.hmbre.agent.Vault.Cell.<Map<UUID, Integer>>lay(new java.util.HashMap<UUID, Integer>());
+
+    private static com.hmbre.agent.Vault.Cell<Map<UUID, Integer>> CAME_BACK() {
+        return new com.hmbre.agent.Vault.Cell<>(CAME_BACK_AT);
+    }
 
     private CoreEraser() {}
 
@@ -213,11 +230,14 @@ public final class CoreEraser {
      * @return how many bosses behind this body were ended
      */
     public static int endBehind(ServerLevel level, Entity body, String via) {
+        if (com.hmbre.verify.GenericSparringMob.spared(body)) {
+            return 0;
+        }
         try {
             return behind(level, body, via);
         } catch (Throwable t) {
             String type = plainName(body.getClass());
-            NO_LINK.put(type, level.getServer().getTickCount() + 100);
+            NO_LINK().get().put(type, level.getServer().getTickCount() + 100);
             return 0;
         }
     }
@@ -230,13 +250,13 @@ public final class CoreEraser {
         int now = server.getTickCount();
         Set<UUID> named = namedBy(body);
         named.removeIf(id -> belongsToSomebody(server, id));
-        LOOKED_AT.values().removeIf(at -> now - at > 20 || at > now);
-        CAME_BACK.values().removeIf(at -> now - at > 20 || at > now);
+        LOOKED_AT().get().values().removeIf(at -> now - at > 20 || at > now);
+        CAME_BACK().get().values().removeIf(at -> now - at > 20 || at > now);
         boolean again = via.equals("door");
         // its other parts name it as well
-        named.removeIf(id -> (again ? CAME_BACK : LOOKED_AT).putIfAbsent(id, now) != null);
+        named.removeIf(id -> (again ? CAME_BACK().get() : LOOKED_AT().get()).putIfAbsent(id, now) != null);
         String type = plainName(body.getClass());
-        boolean search = NO_LINK.getOrDefault(type, -1) < now;
+        boolean search = NO_LINK().get().getOrDefault(type, -1) < now;
         if (named.isEmpty() && !search) {
             return 0;
         }
@@ -247,7 +267,7 @@ public final class CoreEraser {
                 Set<UUID> linked = linkedTo(body, owner);
                 linked.removeIf(id -> belongsToSomebody(server, id));
                 if (linked.isEmpty()) {
-                    NO_LINK.put(type, now + 100); // a crowd of them is not searched one by one
+                    NO_LINK().get().put(type, now + 100); // a crowd of them is not searched one by one
                 }
                 ids.addAll(linked);
             }
@@ -263,7 +283,7 @@ public final class CoreEraser {
      * @return how many were ended
      */
     static int endBodiless(MinecraftServer server, Class<?> anchor, Class<?>[] owner, Set<UUID> ids, String via) {
-        BODILESS.add(plainName(anchor));
+        BODILESS().get().add(plainName(anchor));
         return end(server, plainName(anchor), owner, via, () -> ids);
     }
 
@@ -277,24 +297,29 @@ public final class CoreEraser {
         if (theirs.isEmpty()) {
             return 0;
         }
-        boolean known = !RETURNING.add(body);
+        boolean known = !RETURNING().get().add(body);
         int ended = end(server, body, owner, "return", () -> theirs);
         if (ended == 0 && !known) {
-            RETURNING.remove(body);
+            RETURNING().get().remove(body);
         }
         return ended;
     }
 
     static void forgetReturning() {
-        RETURNING.clear();
+        RETURNING().get().clear();
     }
 
     static boolean isFiledByOwnId(String body) {
-        return RETURNING.contains(body);
+        return RETURNING().get().contains(body);
     }
 
     /** Kinds of bodies that are filed under their own id. */
-    private static final Set<String> RETURNING = java.util.concurrent.ConcurrentHashMap.newKeySet();
+    private static final long RETURNING_AT =
+            com.hmbre.agent.Vault.Cell.<Set<String>>lay(java.util.concurrent.ConcurrentHashMap.newKeySet());
+
+    private static com.hmbre.agent.Vault.Cell<Set<String>> RETURNING() {
+        return new com.hmbre.agent.Vault.Cell<>(RETURNING_AT);
+    }
 
     /** How far from the spot of its body a record may place a boss. */
     private static final int BESIDE = 4;
@@ -360,6 +385,152 @@ public final class CoreEraser {
         }
     }
 
+    // ------------------------------------------------------------------ bosses that state no id
+
+    /**
+     * Save data that is the boss and nothing else, although it states no id: becomes what it is in a
+     * world that never had one, its lists included. Whom the boss had marked is marked no more.
+     */
+    static void endNamelessRecord(ServerLevel level, SavedData data, Class<?>[] owner) {
+        MinecraftServer server = level.getServer();
+        BossBlocks.takeListed(level, data);
+        BossBlocks.take(server, data, level);
+        undisturbed(() -> {
+            Sweep sweep = new Sweep(Set.of(), new Class<?>[0], server, false, x -> false);
+            sweep.lists = true;
+            sweep.asNew(data);
+        });
+        tellClients(level, data, owner);
+    }
+
+    /**
+     * Its mod has told the clients of the boss and would tell them of the end; now it does not know of
+     * any. It is asked to say how things are: by a static method that says in its name that this is all
+     * it does, and that needs nothing but the level and the record.
+     */
+    private static void tellClients(ServerLevel level, SavedData data, Class<?>[] owner) {
+        for (Class<?> c : owner) {
+            for (java.lang.reflect.Method m : foreign(c) ? new java.lang.reflect.Method[0] : RawReflect.methods(c)) {
+                if (!Modifier.isStatic(m.getModifiers()) || m.getReturnType() != void.class
+                        || !com.hmbre.agent.Verbs.tellsClients(m.getName())) {
+                    continue;
+                }
+                Class<?>[] types = m.getParameterTypes();
+                Object[] with = new Object[types.length];
+                boolean about = false;
+                boolean known = true;
+                for (int i = 0; i < types.length; i++) {
+                    with[i] = types[i].isInstance(level) && Level.class.isAssignableFrom(types[i]) ? level
+                            : types[i].isInstance(data) && SavedData.class.isAssignableFrom(types[i]) ? data
+                            : types[i] == MinecraftServer.class ? level.getServer() : types[i] == boolean.class ? true : null;
+                    about |= with[i] == level || with[i] == data;
+                    known &= with[i] != null;
+                }
+                if (!about || !known) {
+                    continue;
+                }
+                try {
+                    RawReflect.open(m);
+                    m.invoke(null, with);
+                } catch (Throwable t) {
+                }
+            }
+        }
+    }
+
+    /** Ended without an id to know it by: the object itself is looked for some more times. */
+    private static final class Nameless {
+        final java.lang.ref.WeakReference<Object> boss;
+        final Class<?>[] owner;
+        int age;
+
+        Nameless(Object boss, Class<?>[] owner) {
+            this.boss = new java.lang.ref.WeakReference<>(boss);
+            this.owner = owner;
+        }
+    }
+
+    private static final long NAMELESS_AT =
+            com.hmbre.agent.Vault.Cell.<List<Nameless>>lay(new ArrayList<Nameless>());
+
+    private static com.hmbre.agent.Vault.Cell<List<Nameless>> NAMELESS() {
+        return new com.hmbre.agent.Vault.Cell<>(NAMELESS_AT);
+    }
+
+    /**
+     * Ends a boss that is an object of its mod and states no id: it is taken from every place that
+     * holds it, with what its mod keeps beside it and that points to it.
+     *
+     * @return whether it was held anywhere
+     */
+    static boolean endNameless(ServerLevel level, Object boss, net.minecraft.world.phys.Vec3 at, Class<?>[] owner) {
+        if (cutOut(level.getServer(), boss, owner) == 0) {
+            return false;
+        }
+        NAMELESS().get().add(new Nameless(boss, owner));
+        var notice = new com.hmbre.network.NamelessEndedPacket(plainName(boss.getClass()), at.x, at.y, at.z);
+        for (ServerPlayer sp : level.getServer().getPlayerList().getPlayers()) {
+            ModPackets.CHANNEL.sendTo(notice, sp.connection.connection, NetworkDirection.PLAY_TO_CLIENT);
+        }
+        return true;
+    }
+
+    private static int cutOut(MinecraftServer server, Object boss, Class<?>[] owner) {
+        Sweep s = new Sweep(Set.of(), owner, server, false, x -> false);
+        s.whole = true;
+        s.nameless = o -> o == boss;
+        s.family = family(boss.getClass());
+        undisturbed(s::runKnown);
+        return s.done;
+    }
+
+    private static void watchNameless(MinecraftServer server) {
+        NAMELESS().get().removeIf(n -> {
+            Object boss = n.boss.get();
+            n.age++;
+            if (boss != null && (n.age == 5 || n.age == 40)) {
+                cutOut(server, boss, n.owner);
+            }
+            return boss == null || n.age >= 40;
+        });
+    }
+
+    /** What all things of this kind have in common with it, or null when there are no others. */
+    private static Class<?> family(Class<?> type) {
+        Class<?> c = type;
+        while (c.getSuperclass() != null && !foreign(c.getSuperclass())) {
+            c = c.getSuperclass();
+        }
+        return c == type ? null : c;
+    }
+
+    /** How far the client's copy may be from where the server had it. */
+    private static final double COPY = 128.0D;
+
+    /** The client's copies of a boss without an id, on the client thread. */
+    public static void endNamelessOnClient(Level level, String type, net.minecraft.world.phys.Vec3 at) {
+        try {
+            Class<?> kind = Class.forName(type, false, CoreEraser.class.getClassLoader());
+            Sweep s = new Sweep(Set.of(), OwnerClasses.of(kind), null, true, x -> false);
+            s.whole = true;
+            s.family = family(kind);
+            s.nameless = o -> o.getClass() == kind && levelIn(o) == level && BodilessBosses.placesOf(o).stream()
+                    .anyMatch(p -> p.at().distanceTo(at) <= COPY);
+            int cut = s.runKnown();
+        } catch (Throwable t) {
+        }
+    }
+
+    /** The save data of a level that is in memory, by name. */
+    private static Map<?, ?> loaded(ServerLevel level) {
+        for (Field f : RawReflect.fields(net.minecraft.world.level.storage.DimensionDataStorage.class)) {
+            if (get(f, level.getDataStorage()) instanceof Map<?, ?> all) {
+                return all;
+            }
+        }
+        return Map.of();
+    }
+
     static void forSaveData(MinecraftServer server, java.util.function.BiConsumer<ServerLevel, SavedData> use) {
         for (ServerLevel level : server.getAllLevels()) {
             for (Field f : RawReflect.fields(net.minecraft.world.level.storage.DimensionDataStorage.class)) {
@@ -374,11 +545,16 @@ public final class CoreEraser {
         }
     }
 
-    private static final Set<String> BODILESS = java.util.concurrent.ConcurrentHashMap.newKeySet();
+    private static final long BODILESS_AT =
+            com.hmbre.agent.Vault.Cell.<Set<String>>lay(java.util.concurrent.ConcurrentHashMap.newKeySet());
+
+    private static com.hmbre.agent.Vault.Cell<Set<String>> BODILESS() {
+        return new com.hmbre.agent.Vault.Cell<>(BODILESS_AT);
+    }
 
     /** What stands for the boss is no body: then it has none, and is looked for in every place. */
     private static boolean bodiless(String type) {
-        if (BODILESS.contains(type)) {
+        if (BODILESS().get().contains(type)) {
             return true;
         }
         try {
@@ -409,12 +585,23 @@ public final class CoreEraser {
         Runnable work = () -> {
             Set<UUID> ids = which.get();
             if (!ids.isEmpty()) {
+                Homes known = HOMES().get(body);
+                boolean back = known != null && via.equals("watch");
+                if (known != null) {
+                    known.copies.in(owner);
+                }
+                if (back) {
+                    known.copies.back();
+                }
                 sweep[0] = new Sweep(ids, owner, server, false, x -> belongsToSomebody(server, x));
                 sweep[0].whole = bodiless(body);
                 sweep[0].proven = !named(via);
-                sweep[0].shut = ids.stream().anyMatch(RETURNED::containsKey);
-                sweep[0].returning(RETURNING.contains(body));
+                sweep[0].shut = ids.stream().anyMatch(RETURNED()::containsKey);
+                sweep[0].returning(RETURNING().get().contains(body));
                 sweep[0].run();
+                if (sweep[0].done > 0) { // before its mod gets to do anything
+                    (back ? known : HOMES().computeIfAbsent(body, k -> new Homes(owner))).copies.ended();
+                }
             }
         };
         // in single player both sides share the mod's lists
@@ -424,20 +611,20 @@ public final class CoreEraser {
         if (sweep[0] == null || sweep[0].done <= 0) {
             return 0;
         }
-        Homes home = HOMES.computeIfAbsent(body, k -> new Homes(owner));
+        Homes home = HOMES().computeIfAbsent(body, k -> new Homes(owner));
         home.add(sweep[0]);
         home.shellsUntil = age + SHELL_TICKS;
         for (UUID id : sweep[0].living) {
             EndedCores.of(server).add(id, body);
             Doors.shutOut(id);
-            if (!RETURNED.containsKey(id)) {
+            if (!RETURNED().containsKey(id)) {
                 home.late.put(id, age);
             }
             CoreEndedPacket notice = new CoreEndedPacket(id, body);
             for (ServerPlayer sp : server.getPlayerList().getPlayers()) {
                 ModPackets.CHANNEL.sendTo(notice, sp.connection.connection, NetworkDirection.PLAY_TO_CLIENT);
             }
-            RETURNED.merge(id, 1, Integer::sum);
+            RETURNED().merge(id, 1, Integer::sum);
         }
         return sweep[0].living.size();
     }
@@ -450,10 +637,26 @@ public final class CoreEraser {
     // ------------------------------------------------------------------ where they live
 
     /** Classes of bodies that lead to nothing, and until when that is taken for granted. */
-    private static final Map<String, Integer> NO_LINK = new java.util.HashMap<>();
-    private static final Map<String, Homes> HOMES = new java.util.HashMap<>();
+    private static final long NO_LINK_AT =
+            com.hmbre.agent.Vault.Cell.<Map<String, Integer>>lay(new java.util.HashMap<String, Integer>());
+
+    private static com.hmbre.agent.Vault.Cell<Map<String, Integer>> NO_LINK() {
+        return new com.hmbre.agent.Vault.Cell<>(NO_LINK_AT);
+    }
+
+    private static final long HOMES_AT = Shelf.lay();
+
+    private static Shelf<String, Homes> HOMES() {
+        return new Shelf<>(HOMES_AT);
+    }
+
     /** How often one was ended. */
-    private static final Map<UUID, Integer> RETURNED = new java.util.HashMap<>();
+    private static final long RETURNED_AT = Shelf.lay();
+
+    private static Shelf<UUID, Integer> RETURNED() {
+        return new Shelf<>(RETURNED_AT);
+    }
+
     /** Ticks after the start at which a mod may have read its save files. */
     private static final int[] LOOK_AGAIN = {1, 10, 40, 100, 210, 420, 1200};
     private static int age;
@@ -463,7 +666,9 @@ public final class CoreEraser {
      * one, and neither needs an entity: so the lists are watched, not the bodies.
      */
     private static final class Homes {
-        private final Class<?>[] owner;
+        private Class<?>[] owner;
+        /** How often one of them was back at once. */
+        private int backs;
         private final Set<Object> lists = Collections.newSetFromMap(new IdentityHashMap<>());
         private final Map<Class<?>, IdPlace> kinds = new IdentityHashMap<>();
         /** Fields a boss without a body was held in. */
@@ -476,9 +681,12 @@ public final class CoreEraser {
         private final Map<UUID, Integer> late = new java.util.HashMap<>();
         /** Until when bodies without a boss are looked for. */
         private int shellsUntil;
+        /** What it is put back from although nothing readable is left of it. */
+        private final MaskedCopies copies;
 
         Homes(Class<?>[] owner) {
             this.owner = owner;
+            this.copies = new MaskedCopies(owner);
         }
 
         void add(Sweep s) {
@@ -524,11 +732,16 @@ public final class CoreEraser {
 
     /**
      * One field of the mod, or what an {@link java.util.concurrent.atomic.AtomicReference} holds, or
-     * save data that is the boss itself.
+     * save data that is the boss itself. The latter is known by its name: once the game has let go of
+     * it, it is read from the disk again, and another object says the same.
      */
-    private record Place(Object holder, Field field) {
+    private record Place(Object holder, Field field, String name) {
+        Place(Object holder, Field field) {
+            this(holder, field, null);
+        }
+
         Object get() {
-            return field != null ? CoreEraser.get(field, holder)
+            return name != null ? loaded((ServerLevel) holder).get(name) : field != null ? CoreEraser.get(field, holder)
                     : holder instanceof java.util.concurrent.atomic.AtomicReference<?> ref ? ref.get() : holder;
         }
 
@@ -543,12 +756,13 @@ public final class CoreEraser {
 
         @Override
         public boolean equals(Object o) {
-            return o instanceof Place p && p.holder == holder && java.util.Objects.equals(p.field, field);
+            return o instanceof Place p && p.holder == holder && java.util.Objects.equals(p.field, field)
+                    && java.util.Objects.equals(p.name, name);
         }
 
         @Override
         public int hashCode() {
-            return System.identityHashCode(holder) * 31 + java.util.Objects.hashCode(field);
+            return System.identityHashCode(holder) * 31 + java.util.Objects.hash(field, name);
         }
     }
 
@@ -596,17 +810,26 @@ public final class CoreEraser {
         Sweep s = new Sweep(Set.of(id), owner, server, false, x -> belongsToSomebody(server, x));
         s.whole = bodiless(body);
         s.proven = true;
-        s.returning(RETURNING.contains(body));
+        s.returning(RETURNING().get().contains(body));
         Runnable work = () -> s.runKnown();
         if (!(net.minecraftforge.fml.loading.FMLEnvironment.dist == Dist.CLIENT && OnClient.during(work))) {
             work.run();
         }
     }
 
+    private static Class<?>[] ownerOf(String type, Class<?>[] known) {
+        try {
+            Class<?>[] now = OwnerClasses.of(Class.forName(type, false, CoreEraser.class.getClassLoader()));
+            return now.length < known.length ? known : now;
+        } catch (Throwable t) {
+            return known; // made at run time
+        }
+    }
+
     private static void watchHomes(MinecraftServer server) {
         age++;
         EndedCores ended = EndedCores.of(server);
-        for (Map.Entry<String, Homes> e : HOMES.entrySet()) {
+        for (Map.Entry<String, Homes> e : HOMES().entrySet()) {
             Homes h = e.getValue();
             boolean all = DeepErase.isBanned(e.getKey());
             boolean fresh = !e.getKey().startsWith("com.hmbre.")
@@ -614,6 +837,9 @@ public final class CoreEraser {
             Set<UUID> back = h.living(id -> ended.contains(id) || fresh && (all || !h.spared.contains(id)));
             if (!back.isEmpty()) {
                 // at once, however often: left alone for a few ticks it gets a body in
+                if (++h.backs % 10 == 3) { // from a part of its mod that was not in use when it was first looked at?
+                    h.owner = ownerOf(e.getKey(), h.owner);
+                }
                 end(server, e.getKey(), h.owner, "watch", () -> back);
             } else if (age % 20 == 0 && age < h.shellsUntil) {
                 clearShells(server, e.getKey());
@@ -631,7 +857,7 @@ public final class CoreEraser {
         }
         Map<String, Set<UUID>> byBody = new java.util.HashMap<>();
         ended.all().forEach((id, body) -> {
-            if (!body.isEmpty() && !HOMES.containsKey(body)) {
+            if (!body.isEmpty() && !HOMES().containsKey(body)) {
                 byBody.computeIfAbsent(body, k -> new LinkedHashSet<>()).add(id);
             }
         });
@@ -729,8 +955,11 @@ public final class CoreEraser {
 
     /** A stand-in that was not let in: what it stands for must not go on without one. */
     public static void endLater(ServerLevel level, Entity body) {
+        if (com.hmbre.verify.GenericSparringMob.spared(body)) {
+            return;
+        }
         if (IDS.get(body.getClass()).length > 0) {
-            PENDING.add(new Pending(level, body));
+            PENDING().get().add(new Pending(level, body));
         }
     }
 
@@ -738,29 +967,31 @@ public final class CoreEraser {
     public static void tick(MinecraftServer server) {
         if (server != null) {
             watchHomes(server);
+            watchNameless(server);
             BodyRecords.tick(server);
             Leftovers.tick(server);
         }
-        if (PENDING.isEmpty()) {
+        if (PENDING().get().isEmpty()) {
             return;
         }
-        List<Pending> now = new ArrayList<>(PENDING);
-        PENDING.clear();
+        List<Pending> now = new ArrayList<>(PENDING().get());
+        PENDING().get().clear();
         for (Pending p : now) {
             endBehind(p.level, p.body, "door");
         }
     }
 
     public static void onServerStopped() {
-        PENDING.clear();
-        LOOKED_AT.clear();
-        CAME_BACK.clear();
+        PENDING().get().clear();
+        NAMELESS().get().clear();
+        LOOKED_AT().get().clear();
+        CAME_BACK().get().clear();
         BodyRecords.onServerStopped();
         Leftovers.onServerStopped();
         Doors.openAll();
-        NO_LINK.clear();
-        RETURNED.clear();
-        HOMES.clear(); // the next world finds them by the ids it has saved
+        NO_LINK().get().clear();
+        RETURNED().clear();
+        HOMES().clear(); // the next world finds them by the ids it has saved
         age = 0;
     }
 
@@ -774,7 +1005,7 @@ public final class CoreEraser {
                     net.minecraftforge.server.ServerLifecycleHooks.getCurrentServer() != null,
                     com.hmbre.client.ClientPause::isSomebody);
             sweep.whole = bodiless(bodyClass);
-            sweep.returning(RETURNING.contains(bodyClass));
+            sweep.returning(RETURNING().get().contains(bodyClass));
             int cut = sweep.run();
         } catch (Throwable t) {
         }
@@ -790,6 +1021,12 @@ public final class CoreEraser {
         private final Set<UUID> ids;
         /** Set when only the ids of this body are looked for. */
         private Entity body;
+        /** Tells the boss when it states no id. */
+        private java.util.function.Predicate<Object> nameless;
+        /** What the nameless one has in common with what else its mod keeps beside it. */
+        private Class<?> family;
+        /** The save data is the boss's alone: its lists go as well. */
+        private boolean lists;
         /** The boss has no body: every place that holds it is emptied, not only lists. */
         private boolean whole;
         /** Known to be a boss: then whoever is filed in a level's save data lives in that level. */
@@ -805,6 +1042,7 @@ public final class CoreEraser {
         /** The level whose save data is being looked through. */
         private ServerLevel within;
         private final Map<Object, ServerLevel> levels = new IdentityHashMap<>();
+        private final Map<Object, String> names = new IdentityHashMap<>();
         private final BlockNotes blocks = new BlockNotes();
         private final Set<UUID> links = new LinkedHashSet<>();
         private final Set<UUID> living = new LinkedHashSet<>();
@@ -881,11 +1119,14 @@ public final class CoreEraser {
             loaders.add(CoreEraser.class.getClassLoader());
             loaders.add(ClassLoader.getSystemClassLoader());
             loaders.add(ClassLoader.getPlatformClassLoader());
+            if (server != null) {
+                savedData(); // before the mod's own ways to it, which do not say where it is filed
+            }
             for (Class<?> c : owner) {
                 statics(c);
             }
-            if (server != null) {
-                savedData();
+            for (Object data : names.keySet()) {
+                visit(data, null, null);
             }
             while (!queue.isEmpty() && seen.size() < (Revivers.used() ? 10 * MAX_NODES : MAX_NODES)) {
                 Object o = queue.poll();
@@ -956,10 +1197,10 @@ public final class CoreEraser {
                     if (!(get(f, level.getDataStorage()) instanceof Map<?, ?> loaded)) {
                         continue;
                     }
-                    for (Object data : new ArrayList<Object>(loaded.values())) {
-                        if (data instanceof SavedData && own.contains(data.getClass())) {
+                    for (Map.Entry<?, ?> e : new ArrayList<Map.Entry<?, ?>>(loaded.entrySet())) {
+                        if (e.getValue() instanceof SavedData data && own.contains(data.getClass())) {
                             levels.put(data, level);
-                            visit(data, null, null);
+                            names.put(data, String.valueOf(e.getKey()));
                         }
                     }
                 }
@@ -970,6 +1211,9 @@ public final class CoreEraser {
         private boolean carriesId(Object o) {
             if (o == null || o instanceof Entity || o instanceof Level || foreign(o.getClass())) {
                 return false;
+            }
+            if (nameless != null) {
+                return nameless.test(o) || family != null && family.isInstance(o) && pointsToNameless(o);
             }
             if (whole && named(o) != null && ids.contains(named(o))) {
                 return true;
@@ -985,6 +1229,39 @@ public final class CoreEraser {
                 }
             }
             return carries;
+        }
+
+        /** Its shots, its parts: without it they would be left with nobody. */
+        private boolean pointsToNameless(Object o) {
+            for (Field f : INSTANCE.get(o.getClass())) {
+                Object v = f.getType().isArray() ? null : get(f, o);
+                if (v != null && v != o && family.isInstance(v) && nameless.test(v)) {
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        /** Whoever still has it in hand is told so in the way its mod does it, and its bar goes. */
+        private void over(Object o) {
+            if (nameless == null || o == null || !carriesId(o)) {
+                return;
+            }
+            cuts.add(() -> {
+                for (Class<?> c = o.getClass(); c != null && !foreign(c); c = c.getSuperclass()) {
+                    for (Field f : RawReflect.fields(c)) {
+                        if (Modifier.isStatic(f.getModifiers())) {
+                            continue;
+                        }
+                        if (f.getType() == boolean.class && com.hmbre.agent.Verbs.ended(f.getName())) {
+                            replaceQuietly(o, f, true);
+                        } else if (server != null
+                                && get(f, o) instanceof net.minecraft.server.level.ServerBossEvent bar) {
+                            bar.removeAllPlayers();
+                        }
+                    }
+                }
+            });
         }
 
         private boolean isSomebody(UUID named) {
@@ -1016,6 +1293,7 @@ public final class CoreEraser {
                 return false;
             }
             what.merge((value == null ? key : value).getClass().getName(), 1, Integer::sum);
+            over(value);
             if (whole) {
                 note(key);
                 note(value);
@@ -1079,10 +1357,11 @@ public final class CoreEraser {
         /** The boss, or a note of it, in a place of its own. */
         private void empty(Object o, Object holder, Field field) {
             note(o);
+            over(o);
             what.merge(o.getClass().getName(), 1, Integer::sum);
             if (o instanceof SavedData data) {
                 ServerLevel filedIn = levels.get(o);
-                places.add(new Place(o, null));
+                places.add(names.containsKey(o) ? new Place(filedIn, null, names.get(o)) : new Place(o, null));
                 queue.add(o); // its lists may hold more
                 seen.add(o);
                 cuts.add(() -> {
@@ -1161,6 +1440,17 @@ public final class CoreEraser {
                         continue;
                     }
                     Object now = get(f, data);
+                    if (lists) {
+                        try {
+                            if (now instanceof Map<?, ?> map) {
+                                map.clear();
+                            } else if (now instanceof Collection<?> list) {
+                                list.clear();
+                            }
+                        } catch (Throwable ignored) {
+                            // a list that is never written to
+                        }
+                    }
                     if (fresh == null ? now instanceof UUID id && ids.contains(id)
                             : !(now instanceof Map<?, ?> || now instanceof Collection<?> || now instanceof Object[])) {
                         replaceQuietly(data, f, fresh == null ? null : get(f, fresh));
@@ -1213,7 +1503,9 @@ public final class CoreEraser {
         private void map(Map<?, ?> map, Object holder, Field field) {
             List<Object> keys = new ArrayList<>();
             for (Map.Entry<?, ?> e : new ArrayList<Map.Entry<?, ?>>(map.entrySet())) {
-                if (goes(e.getKey(), e.getValue())) {
+                if (whole && e.getValue() instanceof SavedData) {
+                    visit(e.getValue(), null, null); // taken out, it would be read from the disk again
+                } else if (goes(e.getKey(), e.getValue())) {
                     keys.add(e.getKey());
                     home(map, e.getValue());
                 } else {

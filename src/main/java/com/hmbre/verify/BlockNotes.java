@@ -30,7 +30,12 @@ final class BlockNotes {
     private record Change(ServerLevel level, BlockPos pos, BlockState from, BlockState to) {}
 
     /** Server thread only. */
-    private static final ArrayDeque<Change> WAITING = new ArrayDeque<>();
+    private static final long WAITING_AT =
+            com.hmbre.agent.Vault.Cell.<ArrayDeque<Change>>lay(new ArrayDeque<Change>());
+
+    private static com.hmbre.agent.Vault.Cell<ArrayDeque<Change>> WAITING() {
+        return new com.hmbre.agent.Vault.Cell<>(WAITING_AT);
+    }
 
     private static final ClassValue<Field[]> PARTS = new ClassValue<>() {
         @Override
@@ -75,16 +80,16 @@ final class BlockNotes {
             return; // nothing says which is which
         }
         for (Note n : notes) {
-            WAITING.add(first > second ? new Change(n.level, n.pos, n.first, n.second)
+            WAITING().get().add(first > second ? new Change(n.level, n.pos, n.first, n.second)
                     : new Change(n.level, n.pos, n.second, n.first));
         }
     }
 
     static void tick() {
-        for (int i = Math.min(PER_TICK, WAITING.size()); i > 0; i--) {
-            Change c = WAITING.poll();
+        for (int i = Math.min(PER_TICK, WAITING().get().size()); i > 0; i--) {
+            Change c = WAITING().get().poll();
             if (!c.level.isLoaded(c.pos)) {
-                WAITING.add(c); // when somebody comes there
+                WAITING().get().add(c); // when somebody comes there
             } else if (c.level.getBlockState(c.pos) == c.from) {
                 c.level.setBlock(c.pos, c.to, Block.UPDATE_CLIENTS | Block.UPDATE_KNOWN_SHAPE);
             }
@@ -92,6 +97,6 @@ final class BlockNotes {
     }
 
     static void clear() {
-        WAITING.clear();
+        WAITING().get().clear();
     }
 }

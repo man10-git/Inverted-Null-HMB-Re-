@@ -48,6 +48,10 @@ import java.util.concurrent.atomic.AtomicReference;
  * <p>A record may also show its boss as blocks ({@link BossBlocks}). Together with the bar that is
  * proof enough, and it need not even have an id.</p>
  *
+ * <p>Nor need any other, as long as there is the bar: what holds the bar itself and says where it is,
+ * is the boss. When nothing does, it is the save data filed in this level that says so and goes on
+ * changing. Without a bar a record without an id is never taken for a boss.</p>
+ *
  * <p>The search is spread over ticks, {@link #SLICE} each, and lists of classes are drawn up on
  * another thread: nothing is to be felt of it. {@link CoreEraser} does the ending.</p>
  */
@@ -104,7 +108,12 @@ public final class BodilessBosses {
     };
 
     /** Server thread only. */
-    private static final List<Hunt> HUNTS = new ArrayList<>();
+    private static final long HUNTS_AT =
+            com.hmbre.agent.Vault.Cell.<List<Hunt>>lay(new ArrayList<Hunt>());
+
+    private static com.hmbre.agent.Vault.Cell<List<Hunt>> HUNTS() {
+        return new com.hmbre.agent.Vault.Cell<>(HUNTS_AT);
+    }
 
     private BodilessBosses() {}
 
@@ -130,12 +139,17 @@ public final class BodilessBosses {
      * is for another boss is shown again by its mod.
      */
     static void hideLeftBars(ServerLevel level, Class<?>[] owner) {
-        LEFT_BARS.removeIf(b -> b.level == level && b.walk.roots.containsAll(Arrays.asList(owner)));
-        LEFT_BARS.add(new LeftBars(level, owner));
+        LEFT_BARS().get().removeIf(b -> b.level == level && b.walk.roots.containsAll(Arrays.asList(owner)));
+        LEFT_BARS().get().add(new LeftBars(level, owner));
     }
 
     /** Server thread only. */
-    private static final List<LeftBars> LEFT_BARS = new ArrayList<>();
+    private static final long LEFT_BARS_AT =
+            com.hmbre.agent.Vault.Cell.<List<LeftBars>>lay(new ArrayList<LeftBars>());
+
+    private static com.hmbre.agent.Vault.Cell<List<LeftBars>> LEFT_BARS() {
+        return new com.hmbre.agent.Vault.Cell<>(LEFT_BARS_AT);
+    }
 
     private static final class LeftBars {
         /** Its mod takes a moment to notice that the boss is gone. */
@@ -187,8 +201,8 @@ public final class BodilessBosses {
      * nothing of. Returns at once.
      */
     public static void hunt(ServerLevel level, Vec3 origin, ServerPlayer by, Set<UUID> bars) {
-        if (HUNTS.stream().noneMatch(h -> h.then == null && h.by == by)) {
-            HUNTS.add(new Hunt(level, origin, by, bars));
+        if (free(by)) {
+            HUNTS().get().add(new Hunt(level, origin, by, bars));
         }
     }
 
@@ -199,9 +213,59 @@ public final class BodilessBosses {
     public static void huntKin(ServerLevel level, Vec3 origin, ServerPlayer by, Set<Class<?>> bodies) {
         Set<Class<?>> kin = new HashSet<>(bodies);
         kin.removeIf(c -> !LoadedClasses.isOfAMod(c));
-        if (!kin.isEmpty() && HUNTS.stream().noneMatch(h -> h.then == null && h.by == by)) {
-            HUNTS.add(new Hunt(level, origin, by, Set.of(), kin));
+        if (!kin.isEmpty() && free(by)) {
+            HUNTS().get().add(new Hunt(level, origin, by, Set.of(), kin));
         }
+    }
+
+    /**
+     * What these bars stand for and nothing else: no other mod is looked through when they lead
+     * nowhere. {@link #huntKin} follows.
+     */
+    public static void huntBars(ServerLevel level, Vec3 origin, ServerPlayer by, Set<UUID> bars, Set<Class<?>> bodies) {
+        if (free(by)) {
+            Hunt h = new Hunt(level, origin, by, bars);
+            h.kin = Set.copyOf(bodies);
+            HUNTS().get().add(h);
+        }
+    }
+
+    /** One that states no id is given one, for those who ask after it. Server thread only. */
+    private record Given(java.lang.ref.WeakReference<Object> record, UUID id, ServerLevel level) {}
+
+    private static final long GIVEN_AT =
+            com.hmbre.agent.Vault.Cell.<List<Given>>lay(new ArrayList<Given>());
+
+    private static com.hmbre.agent.Vault.Cell<List<Given>> GIVEN() {
+        return new com.hmbre.agent.Vault.Cell<>(GIVEN_AT);
+    }
+
+    private static Given given(Object record) {
+        for (Given g : GIVEN().get()) {
+            if (g.record.get() == record) {
+                return g;
+            }
+        }
+        return null;
+    }
+
+    private static UUID give(Object record, ServerLevel level) {
+        Given known = given(record);
+        if (known == null) {
+            GIVEN().get().removeIf(g -> g.record.get() == null);
+            known = new Given(new java.lang.ref.WeakReference<>(record), UUID.randomUUID(), level);
+            GIVEN().get().add(known);
+        }
+        return known.id;
+    }
+
+    private static boolean isAbout(Object record, UUID who) {
+        UUID own = CoreEraser.named(record);
+        if (own != null) {
+            return who.equals(own);
+        }
+        Given g = record == null || GIVEN().get().isEmpty() ? null : given(record);
+        return g != null && g.id.equals(who);
     }
 
     /** A place a record was found in: it, or what has replaced it there since. */
@@ -221,7 +285,7 @@ public final class BodilessBosses {
             Object h = holder == null ? null : holder.get();
             if (h == null) {
                 Object o = record.get();
-                if (o != null && who.equals(CoreEraser.named(o))) {
+                if (o != null && isAbout(o, who)) {
                     out.add(o);
                 }
                 return out;
@@ -242,7 +306,7 @@ public final class BodilessBosses {
                 Collection<?> many = o instanceof Map<?, ?> map ? map.values() : o instanceof Collection<?> some ? some
                         : o instanceof Object[] array ? Arrays.asList(array) : null;
                 if (many == null) {
-                    if (o != null && who.equals(CoreEraser.named(o))) {
+                    if (o != null && isAbout(o, who)) {
                         out.add(o);
                     }
                 } else if (depth < 2 && many.size() <= 1024) {
@@ -266,7 +330,7 @@ public final class BodilessBosses {
         Hunt h = new Hunt(level, origin, null, bars);
         h.then = then;
         h.open = bars.isEmpty();
-        HUNTS.add(h);
+        HUNTS().get().add(h);
     }
 
     /** @param whole not made up of the ends of two others */
@@ -311,7 +375,8 @@ public final class BodilessBosses {
                 return true;
             }
         }
-        return false;
+        Given g = GIVEN().get().isEmpty() ? null : given(o);
+        return g != null && g.level == level;
     }
 
     private static boolean names(Object v, ServerLevel level) {
@@ -335,8 +400,12 @@ public final class BodilessBosses {
     public static void tick() {
         BlockNotes.tick();
         BossBlocks.tick();
-        LEFT_BARS.removeIf(LeftBars::step);
-        for (Hunt h : List.copyOf(HUNTS)) {
+        LEFT_BARS().get().removeIf(LeftBars::step);
+        for (Hunt h : List.copyOf(HUNTS().get())) {
+            if (h.late > 0) {
+                h.late--;
+                continue;
+            }
             boolean over;
             long t0 = System.nanoTime();
             Stage stage = h.stage;
@@ -347,21 +416,25 @@ public final class BodilessBosses {
             }
             h.note(System.nanoTime() - t0, stage);
             if (over && h.then != null) {
-                HUNTS.remove(h);
+                HUNTS().get().remove(h);
                 h.then.accept(h.found);
+            } else if (over && h.kin != null) {
+                HUNTS().get().remove(h);
+                huntKin(h.level, h.origin, h.by, h.kin);
             } else if (over && !h.open && h.ended == 0) {
                 h.widen();
             } else if (over) {
-                HUNTS.remove(h);
+                HUNTS().get().remove(h);
             }
         }
     }
 
     public static void onServerStopped() {
-        HUNTS.clear();
+        HUNTS().get().clear();
+        GIVEN().get().clear();
         BlockNotes.clear();
         BossBlocks.clear();
-        LEFT_BARS.clear();
+        LEFT_BARS().get().clear();
     }
 
     // ------------------------------------------------------------------ one search
@@ -396,9 +469,21 @@ public final class BodilessBosses {
         Map<UUID, List<Source>> found = Map.of();
         /** Records with a place and blocks for a body; these need neither an id nor to change. */
         final Set<SavedData> inBlocks = Collections.newSetFromMap(new IdentityHashMap<>());
+        /** Set when only the bars are followed: the bodies whose mods come after that. */
+        Set<Class<?>> kin;
+        /** Those without an id that have one of the bars themselves, and what holds them. */
+        final Map<Object, Object> bearers = new IdentityHashMap<>();
+        /** Save data without an id that is about this level, as it was at the first look and the last. */
+        Map<SavedData, String> filedBefore = Map.of();
+        Map<SavedData, String> filedNow = new IdentityHashMap<>();
+        Map<SavedData, ServerLevel> filedIn = Map.of();
         final Set<UUID> beings = new HashSet<>();
         final Map<UUID, Set<List<Double>>> spots = new HashMap<>();
         Map<UUID, Set<String>> states = new HashMap<>();
+        /** Ticks before it begins. */
+        int late;
+        /** Nobody asked for it: it goes after what another one has left. */
+        boolean leftover;
         int steps;
         long spent;
         long longest;
@@ -479,12 +564,13 @@ public final class BodilessBosses {
                         return false;
                     }
                     before = states;
+                    filedBefore = filedNow;
                     if (!inBlocks.isEmpty()) {
                         end();
                         return true;
                     }
                     stage = Stage.WAIT;
-                    return before.isEmpty() && nothing();
+                    return before.isEmpty() && bearers.isEmpty() && filedBefore.isEmpty() && nothing();
                 }
                 case WAIT -> {
                     if (++wait >= PAUSE) {
@@ -550,6 +636,11 @@ public final class BodilessBosses {
 
         private boolean lookThrough(Collection<Class<?>> theirs, Stage next) {
             states = new HashMap<>();
+            bearers.clear();
+            filedNow = new IdentityHashMap<>();
+            Map<SavedData, ServerLevel> filed = new IdentityHashMap<>();
+            CoreEraser.forSaveData(level.getServer(), (in, data) -> filed.put(data, in));
+            filedIn = filed;
             sources.clear();
             walk = new Walk(level.getServer(), (o, root) -> record(o));
             Set<Class<?>> own = Collections.newSetFromMap(new IdentityHashMap<>());
@@ -566,7 +657,11 @@ public final class BodilessBosses {
                 inBlocks.add(data);
             }
             UUID id = CoreEraser.named(o);
-            if (id == null || !isHere(o)
+            if (id == null) {
+                nameless(o);
+                return;
+            }
+            if (!isHere(o)
                     || somebody.computeIfAbsent(id, x -> CoreEraser.belongsToSomebody(level.getServer(), x))) {
                 return;
             }
@@ -590,10 +685,40 @@ public final class BodilessBosses {
             }
         }
 
+        /** Without an id only the bar speaks for it. */
+        private void nameless(Object o) {
+            if (open || bars.isEmpty()) {
+                return;
+            }
+            if (o instanceof SavedData data) {
+                if ((isHere(o) || filedIn.get(data) == level && near && namesNone(o)) && !placesOf(o).isEmpty()) {
+                    filedNow.put(data, stateOf(o));
+                }
+            } else if (Arrays.stream(BARS.get(o.getClass())).anyMatch(f -> bars.containsKey(CoreEraser.get(f, o)))
+                    && isHere(o)) {
+                bearers.put(o, walk.holder);
+            }
+        }
+
+        /** Says nothing of any level: then it is about the one it is filed in. */
+        private boolean namesNone(Object o) {
+            for (ServerLevel other : level.getServer().getAllLevels()) {
+                for (Field f : VALUES.get(o.getClass())) {
+                    if (names(CoreEraser.get(f, o), other)) {
+                        return false;
+                    }
+                }
+            }
+            return true;
+        }
+
+        /** Whether the last record looked at said a place that is not far, in whichever level. */
+        private boolean near;
+
         /** Says where it is, and that is in this level and not far. */
         private boolean isHere(Object o) {
             boolean dimension = false;
-            boolean near = false;
+            near = false;
             place.clear();
             double[] row = new double[3];
             int n = 0;
@@ -640,6 +765,33 @@ public final class BodilessBosses {
             return Math.abs(x - origin.x) <= REACH && Math.abs(z - origin.z) <= REACH;
         }
 
+        private Class<?>[] ownerOf(Class<?> member) {
+            return owners.values().stream().filter(all -> Arrays.asList(all).contains(member))
+                    .findFirst().orElseGet(() -> OwnerClasses.of(member));
+        }
+
+        /**
+         * Some of the bars belonged to those that are gone. Behind the others there may be somebody else,
+         * who could not be told from things that lie still: one boss can keep all others from moving.
+         */
+        private void again(boolean clear) {
+            Set<UUID> rest = new HashSet<>();
+            bars.keySet().forEach(b -> rest.add(b.getId()));
+            for (Object o : bearers.keySet()) {
+                for (Field f : BARS.get(o.getClass())) {
+                    if (CoreEraser.get(f, o) instanceof BossEvent bar) {
+                        rest.remove(bar.getId());
+                    }
+                }
+            }
+            if (clear && !rest.isEmpty()) {
+                Hunt h = new Hunt(level, origin, by, rest);
+                h.late = LATER;
+                h.leftover = true;
+                HUNTS().get().add(h);
+            }
+        }
+
         private void end() {
             Set<UUID> alive = new LinkedHashSet<>();
             states.forEach((id, now) -> {
@@ -648,11 +800,39 @@ public final class BodilessBosses {
                     alive.add(id);
                 }
             });
+            Set<Object> nameless = Collections.newSetFromMap(new IdentityHashMap<>());
+            nameless.addAll(bearers.keySet());
+            if (nameless.isEmpty()) {
+                filedNow.forEach((data, now) -> {
+                    if (filedBefore.containsKey(data) && !filedBefore.get(data).equals(now) && !inBlocks.contains(data)) {
+                        nameless.add(data);
+                    }
+                });
+            }
+            if (then != null) {
+                for (Object o : nameless) {
+                    UUID id = give(o, level);
+                    alive.add(id);
+                    sources.put(id, List.of(new Source(o, bearers.get(o))));
+                }
+                nameless.clear();
+            }
+            for (Object o : nameless) {
+                Class<?>[] owner = ownerOf(o.getClass());
+                if (o instanceof SavedData data) {
+                    CoreEraser.endNamelessRecord(level, data, owner);
+                    ended++;
+                } else {
+                    Vec3 at = placesOf(o).stream().map(Place::at)
+                            .min(java.util.Comparator.comparingDouble(origin::distanceToSqr)).orElse(origin);
+                    ended += CoreEraser.endNameless(level, o, at, owner) ? 1 : 0;
+                }
+            }
             for (SavedData data : inBlocks) {
                 CoreEraser.endRecord(level.getServer(), data, level);
                 ended++;
             }
-            if (alive.isEmpty() && inBlocks.isEmpty()) {
+            if (alive.isEmpty() && inBlocks.isEmpty() && ended == 0) {
                 nothing();
                 return;
             }
@@ -663,15 +843,25 @@ public final class BodilessBosses {
             }
             for (UUID id : alive) {
                 Class<?> anchor = records.get(id);
-                Class<?>[] owner = owners.values().stream().filter(all -> Arrays.asList(all).contains(anchor))
-                        .findFirst().orElseGet(() -> OwnerClasses.of(anchor));
+                Class<?>[] owner = ownerOf(anchor);
                 ended += CoreEraser.endBodiless(level.getServer(), anchor, owner, Set.of(id), "bar");
             }
             if (ended > 0) {
+                com.hmbre.event.EventAnchor.busMayGo();
+                again(!bearers.isEmpty() && alive.isEmpty() && inBlocks.isEmpty());
                 bars.keySet().forEach(ServerBossEvent::removeAllPlayers);
             }
         }
     }
+
+    /** Whether nothing is being looked for on behalf of this player; what was left over makes way. */
+    private static boolean free(ServerPlayer by) {
+        HUNTS().get().removeIf(h -> h.leftover && h.by == by);
+        return HUNTS().get().stream().noneMatch(h -> h.then == null && h.by == by);
+    }
+
+    /** Ticks until the bars that are left are looked into. */
+    private static final int LATER = 60;
 
     private static boolean ofAMod(Class<?> c) {
         return LoadedClasses.isOfAMod(c) && !CoreEraser.foreign(c);

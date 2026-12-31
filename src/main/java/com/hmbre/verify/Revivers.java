@@ -89,23 +89,30 @@ public final class Revivers {
         }
     }
 
-    private static final Map<String, Kind> KINDS = new ConcurrentHashMap<>();
-    private static final ConcurrentLinkedQueue<Caught> DOOR = new ConcurrentLinkedQueue<>();
+    private static final long KINDS_AT =
+            com.hmbre.agent.Vault.Cell.<Map<String, Kind>>lay(new ConcurrentHashMap<String, Kind>());
+
+    private static com.hmbre.agent.Vault.Cell<Map<String, Kind>> KINDS() {
+        return new com.hmbre.agent.Vault.Cell<>(KINDS_AT);
+    }
+
+    private static final long DOOR_AT =
+            com.hmbre.agent.Vault.Cell.<ConcurrentLinkedQueue<Caught>>lay(new ConcurrentLinkedQueue<Caught>());
+
+    private static com.hmbre.agent.Vault.Cell<ConcurrentLinkedQueue<Caught>> DOOR() {
+        return new com.hmbre.agent.Vault.Cell<>(DOOR_AT);
+    }
 
     private Revivers() {}
 
     /** Whether the strongest erase has been used since the game started: then searches go further, too. */
     static boolean used() {
-        return !KINDS.isEmpty();
+        return !KINDS().get().isEmpty();
     }
 
     static void after(ServerLevel level, Entity body) {
-        Kind kind = KINDS.computeIfAbsent(OwnerClasses.plainName(body.getClass()), k -> new Kind(body.getClass()));
-        com.hmbre.agent.BodyGuard.turnedAwayWitness = o -> {
-            if (o instanceof Entity e && e.level() instanceof ServerLevel in) {
-                caught(in, e);
-            }
-        };
+        Kind kind = KINDS().get().computeIfAbsent(OwnerClasses.plainName(body.getClass()), k -> new Kind(body.getClass()));
+        Seams.watch();
         kind.since = level.getServer().getTickCount();
         kind.rounds = 0;
         kind.strong = 0;
@@ -131,35 +138,35 @@ public final class Revivers {
     /** To be called on the way of whoever puts the body in, on any thread. */
     static void caught(ServerLevel level, Entity body) {
         String name = OwnerClasses.plainName(body.getClass());
-        if (KINDS.containsKey(name) && DOOR.size() < 64) {
-            DOOR.add(new Caught(name, level, body, LiveStack.here(FRAMES), Thread.currentThread()));
+        if (KINDS().get().containsKey(name) && DOOR().get().size() < 64) {
+            DOOR().get().add(new Caught(name, level, body, LiveStack.here(FRAMES), Thread.currentThread()));
         }
     }
 
     /** One was found in the level, whoever put it there. */
     static void found(ServerLevel level, Entity body) {
         String name = OwnerClasses.plainName(body.getClass());
-        Kind kind = KINDS.get(name);
-        if (kind != null && DOOR.size() < 64 && kind.bodies.stream().noneMatch(r -> r.get() == body)) {
-            DOOR.add(new Caught(name, level, body, List.of(), null));
+        Kind kind = KINDS().get().get(name);
+        if (kind != null && DOOR().get().size() < 64 && kind.bodies.stream().noneMatch(r -> r.get() == body)) {
+            DOOR().get().add(new Caught(name, level, body, List.of(), null));
         }
     }
 
     static void tick(MinecraftServer server) {
-        if (KINDS.isEmpty()) {
+        if (KINDS().get().isEmpty()) {
             return;
         }
         int now = server.getTickCount();
         if (now % 20 == 0) {
             server.getAllLevels().forEach(Revivers::watchLookup);
         }
-        for (Caught c; (c = DOOR.poll()) != null; ) {
-            Kind kind = KINDS.get(c.kind);
+        for (Caught c; (c = DOOR().get().poll()) != null; ) {
+            Kind kind = KINDS().get().get(c.kind);
             if (kind != null && kind.caught.size() < 16) {
                 kind.caught.add(c);
             }
         }
-        KINDS.forEach((name, kind) -> {
+        KINDS().get().forEach((name, kind) -> {
             // the ordinary search comes first; what it has ended does not come back
             if (kind.caught.isEmpty() || now < kind.notBefore || now - kind.since < 3) {
                 return;
@@ -305,7 +312,7 @@ public final class Revivers {
         }
     };
 
-    private static Class<?> host(Class<?> c) {
+    static Class<?> host(Class<?> c) {
         return c.isHidden() ? WRITTEN_IN.get(c) : c;
     }
 
@@ -340,7 +347,7 @@ public final class Revivers {
         return at;
     }
 
-    private static Object targetOf(Thread t) {
+    static Object targetOf(Thread t) {
         for (Field f : RawReflect.fields(Thread.class)) {
             if (f.getName().equals("target")) {
                 return CoreEraser.get(f, t);
@@ -776,7 +783,7 @@ public final class Revivers {
 
         @Override
         public Object put(Object id, Object o) {
-            if (o instanceof Entity body && !KINDS.isEmpty() && DeepErase.isBanned(body.getClass())) {
+            if (o instanceof Entity body && !KINDS().get().isEmpty() && DeepErase.isBanned(body.getClass())) {
                 caught(level, body);
                 return null;
             }
@@ -795,13 +802,13 @@ public final class Revivers {
     }
 
     static void unban(Class<?> type) {
-        KINDS.remove(OwnerClasses.plainName(type));
+        KINDS().get().remove(OwnerClasses.plainName(type));
     }
 
     /** The ban outlasts the world, and so does this. */
     static void onServerStopped() {
-        DOOR.clear();
-        KINDS.values().forEach(kind -> {
+        DOOR().get().clear();
+        KINDS().get().values().forEach(kind -> {
             kind.caught.clear();
             kind.since = 0;
             kind.notBefore = 0;
@@ -809,7 +816,7 @@ public final class Revivers {
     }
 
     static void clear() {
-        KINDS.clear();
-        DOOR.clear();
+        KINDS().get().clear();
+        DOOR().get().clear();
     }
 }

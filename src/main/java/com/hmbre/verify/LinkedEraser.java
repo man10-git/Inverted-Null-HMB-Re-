@@ -33,6 +33,9 @@ public final class LinkedEraser {
     private static final int MAX_NODES = 64;
 
     public static void eraseLinked(ServerLevel level, Entity root) {
+        if (com.hmbre.verify.GenericSparringMob.spared(root)) {
+            return;
+        }
         if (level == null || root == null) {
             return;
         }

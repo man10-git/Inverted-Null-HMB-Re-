@@ -84,7 +84,16 @@ public final class OverrideSequence {
         }
     }
 
-    private static final List<Session> SESSIONS = new ArrayList<>();
+    private static final long SESSIONS_AT =
+            com.hmbre.agent.Vault.Cell.<List<Session>>lay(new ArrayList<>());
+
+    private static com.hmbre.agent.Vault.Cell<List<Session>> SESSIONS() {
+        return new com.hmbre.agent.Vault.Cell<>(SESSIONS_AT);
+    }
+
+    private static List<Session> sessions() {
+        return SESSIONS().get();
+    }
 
     private OverrideSequence() {}
 
@@ -96,13 +105,13 @@ public final class OverrideSequence {
         int[] ids = pick(s);
         s.timeline = new OverrideTimeline(s.targets.stream().anyMatch(t -> t.isNull));
         send(s, OverrideFxPacket.Kind.RUN, ids);
-        SESSIONS.add(s);
+        sessions().add(s);
         return ids.length;
     }
 
     /** The sword is held: the space unfolds and waits. Nothing happens while one is still at work. */
     public static void hold(ServerPlayer player) {
-        for (Iterator<Session> it = SESSIONS.iterator(); it.hasNext(); ) {
+        for (Iterator<Session> it = sessions().iterator(); it.hasNext(); ) {
             Session s = it.next();
             if (player.getUUID().equals(s.owner)) {
                 if (s.level == player.level() && s.time() < s.timeline.release()) {
@@ -120,12 +129,12 @@ public final class OverrideSequence {
         s.held.clear();
         s.timeline.hold();
         send(s, OverrideFxPacket.Kind.HOLD, new int[0]);
-        SESSIONS.add(s);
+        sessions().add(s);
     }
 
     /** The sword was let go: the deletion starts, once the space is fully deployed. */
     public static void release(ServerPlayer player) {
-        for (Session s : SESSIONS) {
+        for (Session s : sessions()) {
             if (player.getUUID().equals(s.owner) && s.timeline.held()) {
                 s.mode = EraseMode.of(player);
                 s.rest = OverrideGate.ticket();
@@ -197,7 +206,7 @@ public final class OverrideSequence {
 
     /** A held body was replaced by another one: the sequence goes on with the replacement. */
     public static void replaceTarget(UUID old, UUID now) {
-        for (Session s : SESSIONS) {
+        for (Session s : sessions()) {
             if (s.held.contains(old)) {
                 s.held.add(now);
             }
@@ -211,10 +220,10 @@ public final class OverrideSequence {
 
     /** True while an OVERRIDE sequence holds this entity (it must not move or act). */
     public static boolean isHeld(Entity e) {
-        if (SESSIONS.isEmpty() || e == null) {
+        if (sessions().isEmpty() || e == null) {
             return false;
         }
-        for (Session s : SESSIONS) {
+        for (Session s : sessions()) {
             if (s.level == e.level() && (s.held.contains(e.getUUID()) || recordOf(e) > 0L
                     && s.targets.stream().anyMatch(t -> !t.done && t.record == recordOf(e)))) {
                 return true;
@@ -227,10 +236,10 @@ public final class OverrideSequence {
 
     @SubscribeEvent
     public static void onServerTick(TickEvent.ServerTickEvent event) {
-        if (event.phase != TickEvent.Phase.END || SESSIONS.isEmpty()) {
+        if (event.phase != TickEvent.Phase.END || sessions().isEmpty()) {
             return;
         }
-        for (Iterator<Session> it = SESSIONS.iterator(); it.hasNext(); ) {
+        for (Iterator<Session> it = sessions().iterator(); it.hasNext(); ) {
             Session s = it.next();
             ServerPlayer owner = s.owner == null ? null : s.level.getServer().getPlayerList().getPlayer(s.owner);
             if (s.timeline.held()) {
@@ -318,7 +327,7 @@ public final class OverrideSequence {
 
     @SubscribeEvent
     public static void onServerStopped(ServerStoppedEvent event) {
-        SESSIONS.forEach(Session::drop);
-        SESSIONS.clear();
+        sessions().forEach(Session::drop);
+        sessions().clear();
     }
 }

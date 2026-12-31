@@ -18,10 +18,11 @@ public final class LiveStack {
 
     /**
      * @param owner  the class whose method it is
+     * @param method its name and descriptor
      * @param values what it works on, primitives left out
      * @param at     the elements its loops are at
      */
-    public record Frame(Class<?> owner, List<Object> values, List<Object> at) {}
+    public record Frame(Class<?> owner, String method, List<Object> values, List<Object> at) {}
 
     private static final StackWalker WALKER;
     private static final Method LOCALS;
@@ -45,6 +46,10 @@ public final class LiveStack {
     }
 
     private LiveStack() {}
+
+    public static boolean works() {
+        return WALKER != null;
+    }
 
     /** The innermost first; empty where it cannot be told. */
     public static List<Frame> here(int most) {
@@ -73,7 +78,7 @@ public final class LiveStack {
                     } catch (Throwable ignored) {
                         // this one does not say; the others may
                     }
-                    out.add(new Frame(f.getDeclaringClass(), values, at));
+                    out.add(new Frame(f.getDeclaringClass(), f.getMethodName() + f.getDescriptor(), values, at));
                 });
                 return out;
             });

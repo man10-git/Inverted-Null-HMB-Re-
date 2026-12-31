@@ -22,16 +22,29 @@ import java.util.concurrent.atomic.AtomicLong;
  */
 public final class Prot {
 
-    private static final long MANAGED_MARKER = 0x484D4252L;
-
     /** 保護実体（identity）。 */
-    private static final java.util.concurrent.atomic.AtomicReference<Set<Object>> BODIES =
-            new java.util.concurrent.atomic.AtomicReference<>(
-                    java.util.Collections.newSetFromMap(new ConcurrentHashMap<>()));
+    private static final long BODIES_AT =
+            com.hmbre.agent.Vault.Cell.<Set<Object>>lay(java.util.Collections.newSetFromMap(new ConcurrentHashMap<>()));
+
+    private static com.hmbre.agent.Vault.Cell<Set<Object>> BODIES() {
+        return new com.hmbre.agent.Vault.Cell<>(BODIES_AT);
+    }
+
     /** HMB が管理するダミー本体の entity id。 */
-    private static final Set<Integer> IDS = ConcurrentHashMap.newKeySet();
+    private static final long IDS_AT =
+            com.hmbre.agent.Vault.Cell.<Set<Integer>>lay(ConcurrentHashMap.newKeySet());
+
+    private static com.hmbre.agent.Vault.Cell<Set<Integer>> IDS() {
+        return new com.hmbre.agent.Vault.Cell<>(IDS_AT);
+    }
+
     /** 保護プレイヤーの UUID。 */
-    private static final Set<UUID> PLAYERS = ConcurrentHashMap.newKeySet();
+    private static final long PLAYERS_AT =
+            com.hmbre.agent.Vault.Cell.<Set<UUID>>lay(ConcurrentHashMap.newKeySet());
+
+    private static com.hmbre.agent.Vault.Cell<Set<UUID>> PLAYERS() {
+        return new com.hmbre.agent.Vault.Cell<>(PLAYERS_AT);
+    }
 
     /** 保護対象が 1 体でも居るか。偽なら Guarded* は即 super へ素通し（ゼロコスト）。 */
     public static volatile boolean active;
@@ -42,7 +55,7 @@ public final class Prot {
 
     public static void registerBody(Object body, int entityId) {
         if (body != null) {
-            BODIES.get().add(body);
+            BODIES().get().add(body);
             // The first protected body is loaded by the game classloader: adopt it so Trust can
             // tell genuine vanilla (net.minecraft.* on THAT loader) from a foreign loader that
             // merely aliases net.minecraft.*. Without this, vanilla removals would be
@@ -50,7 +63,7 @@ public final class Prot {
             Trust.setGameLoader(body.getClass().getClassLoader());
         }
         if (entityId >= 0) {
-            IDS.add(entityId);
+            IDS().get().add(entityId);
         }
         active = true;
         REGISTERED.incrementAndGet();
@@ -58,31 +71,28 @@ public final class Prot {
 
     public static void unregisterBody(Object body, int entityId) {
         if (body != null) {
-            BODIES.get().remove(body);
+            BODIES().get().remove(body);
         }
         if (entityId >= 0) {
-            IDS.remove(entityId);
+            IDS().get().remove(entityId);
         }
         refreshActive();
     }
 
     public static void registerPlayer(UUID uuid) {
         if (uuid != null) {
-            PLAYERS.add(uuid);
+            PLAYERS().get().add(uuid);
             active = true;
         }
     }
 
     private static void refreshActive() {
-        active = !BODIES.get().isEmpty() || !IDS.isEmpty() || !PLAYERS.isEmpty();
+        active = !BODIES().get().isEmpty() || !IDS().get().isEmpty() || !PLAYERS().get().isEmpty();
     }
 
-    /** Managed UUID か（上位32bit が HMBR マーカー）。 */
+    /** Managed UUID か（{@link com.hmbre.agent.BodyIds}）。 */
     public static boolean isManaged(UUID u) {
-        if (u == null) {
-            return false;
-        }
-        return (u.getMostSignificantBits() & 0xFFFFFFFF00000000L) == (MANAGED_MARKER << 32);
+        return com.hmbre.agent.BodyIds.record(u) != 0L;
     }
 
     /** Integer / UUID / Object キーが保護対象か。 */
@@ -91,10 +101,10 @@ public final class Prot {
             return false;
         }
         if (key instanceof Integer i) {
-            return IDS.contains(i);
+            return IDS().get().contains(i);
         }
         if (key instanceof UUID u) {
-            return PLAYERS.contains(u) || isManaged(u);
+            return PLAYERS().get().contains(u) || isManaged(u);
         }
         return false;
     }
@@ -105,16 +115,16 @@ public final class Prot {
             return false;
         }
         if (o instanceof UUID u) {
-            return PLAYERS.contains(u) || isManaged(u);
+            return PLAYERS().get().contains(u) || isManaged(u);
         }
         if (o instanceof Integer i) {
-            return IDS.contains(i);
+            return IDS().get().contains(i);
         }
-        return BODIES.get().contains(o); // identity（equals 未上書きのため等価）
+        return BODIES().get().contains(o); // identity（equals 未上書きのため等価）
     }
 
     public static int size() {
-        return BODIES.get().size();
+        return BODIES().get().size();
     }
 
 }

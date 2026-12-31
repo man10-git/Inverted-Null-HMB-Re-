@@ -16,6 +16,8 @@ public final class NullFxPacket {
     public static final byte RAIN_STRIKE = 0;
     /** The next client removal of this entity is legitimate (untrack / end of the Null). */
     public static final byte RELEASE = 1;
+    /** This Null has ended. */
+    public static final byte GONE = 2;
 
     public final int entityId;
     public final byte type;
@@ -53,6 +55,12 @@ public final class NullFxPacket {
                 com.hmbre.agent.BodyGuard.allowNextClientRemove(p.entityId);
             } catch (Throwable ignored) {
             }
+            ctx.get().setPacketHandled(true);
+            return;
+        }
+        if (p.type == GONE) {
+            ctx.get().enqueueWork(() -> DistExecutor.unsafeRunWhenOn(Dist.CLIENT,
+                    () -> () -> com.hmbre.client.EndedBodies.add(p.entityId)));
             ctx.get().setPacketHandled(true);
             return;
         }

@@ -11,6 +11,7 @@ import net.minecraft.world.phys.Vec3;
  */
 final class UnharmedClient {
 
+    @com.hmbre.agent.Firm
     private static HiddenHealth hidden = new HiddenHealth();
     private static Player of;
     private static Vec3 pace;
@@ -48,6 +49,21 @@ final class UnharmedClient {
             player.setDeltaMovement(rest);
         }
         rest = worldTicked ? player.getDeltaMovement() : null;
+    }
+
+    @com.hmbre.agent.Firm
+    private static com.hmbre.defense.Pins pins = new com.hmbre.defense.Pins();
+
+    /** Around everything other mods do at the end of the player's own tick. */
+    static void pins(Player player, boolean begin) {
+        if (!DefenseClient.isActive()) {
+            return;
+        }
+        if (begin) {
+            pins.begin(player);
+        } else {
+            pins.end(player);
+        }
     }
 
     /** The player's own tick is over; the others in the world follow. */

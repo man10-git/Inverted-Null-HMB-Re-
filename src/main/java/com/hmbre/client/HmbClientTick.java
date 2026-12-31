@@ -40,22 +40,43 @@ public final class HmbClientTick {
         if (event.phase == TickEvent.Phase.START && event.player == Minecraft.getInstance().player) {
             com.hmbre.defense.KeptItems.clientTicks(event.player);
         }
+        if (event.phase == TickEvent.Phase.END && event.player == Minecraft.getInstance().player) {
+            UnharmedClient.pins(event.player, true);
+        }
+    }
+
+    /** Time that stands still for everybody does not for the protected player. */
+    @SubscribeEvent(priority = EventPriority.LOWEST, receiveCanceled = true)
+    public static void onLiving(net.minecraftforge.event.entity.living.LivingEvent.LivingTickEvent event) {
+        if (event.isCanceled() && event.getEntity() == Minecraft.getInstance().player && DefenseClient.isActive()) {
+            event.setCanceled(false);
+        }
     }
 
     @SubscribeEvent(priority = net.minecraftforge.eventbus.api.EventPriority.LOWEST)
     public static void onPlayerTicked(TickEvent.PlayerTickEvent event) {
         if (event.phase == TickEvent.Phase.END && event.player == Minecraft.getInstance().player) {
+            UnharmedClient.pins(event.player, false);
             UnharmedClient.moved(event.player);
         }
     }
 
     @SubscribeEvent
     public static void onClientTick(TickEvent.ClientTickEvent event) {
+        if (event.phase == TickEvent.Phase.START) {
+            com.hmbre.verify.Statics.keep();
+        }
         Minecraft mc = Minecraft.getInstance();
+        if (event.phase == TickEvent.Phase.START && mc.getConnection() != null) {
+            com.hmbre.network.OwnDoor.keep(mc.getConnection().getConnection());
+        }
         if (mc.player == null || mc.level == null) return;
         UnharmedClient.tick(mc.player, event.phase == TickEvent.Phase.END);
         com.hmbre.defense.KeptItems.clientTicked(mc.player); // at the start too, should the end be missed
         SwordHold.tick(mc);
+        if (event.phase == TickEvent.Phase.END) {
+            EndedBodies.tick(mc);
+        }
         if (event.phase == TickEvent.Phase.START) {
             // Restore before the level processes the tick, so a packet-driven erase from the
             // previous frame is undone before anything can act on it.

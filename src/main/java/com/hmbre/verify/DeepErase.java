@@ -71,11 +71,35 @@ public final class DeepErase {
 
     private record Taken(ServerLevel level, UUID id, long until) {}
 
-    private static final Set<String> BANNED = ConcurrentHashMap.newKeySet();
+    private static final long BANNED_AT =
+            com.hmbre.agent.Vault.Cell.<Set<String>>lay(ConcurrentHashMap.newKeySet());
+
+    private static com.hmbre.agent.Vault.Cell<Set<String>> BANNED() {
+        return new com.hmbre.agent.Vault.Cell<>(BANNED_AT);
+    }
+
     /** Server thread only. */
-    private static final Map<String, Job> JOBS = new LinkedHashMap<>();
-    private static final List<Taken> TAKEN = new ArrayList<>();
-    private static final List<Entity> REFUSED = new ArrayList<>();
+    private static final long JOBS_AT =
+            com.hmbre.agent.Vault.Cell.<Map<String, Job>>lay(new LinkedHashMap<String, Job>());
+
+    private static com.hmbre.agent.Vault.Cell<Map<String, Job>> JOBS() {
+        return new com.hmbre.agent.Vault.Cell<>(JOBS_AT);
+    }
+
+    private static final long TAKEN_AT =
+            com.hmbre.agent.Vault.Cell.<List<Taken>>lay(new ArrayList<Taken>());
+
+    private static com.hmbre.agent.Vault.Cell<List<Taken>> TAKEN() {
+        return new com.hmbre.agent.Vault.Cell<>(TAKEN_AT);
+    }
+
+    private static final long REFUSED_AT =
+            com.hmbre.agent.Vault.Cell.<List<Entity>>lay(new ArrayList<Entity>());
+
+    private static com.hmbre.agent.Vault.Cell<List<Entity>> REFUSED() {
+        return new com.hmbre.agent.Vault.Cell<>(REFUSED_AT);
+    }
+
     private static long ticks;
     private static volatile Class<?>[] searched;
 
@@ -101,6 +125,9 @@ public final class DeepErase {
 
     /** A targeted erase that searches the owning mod and does not let go of the class afterwards. */
     public static void erase(ServerLevel level, Entity target, String via, ServerPlayer by) {
+        if (com.hmbre.verify.GenericSparringMob.spared(target)) {
+            return;
+        }
         if (!eligible(target)) {
             GenericOps.eraseTargeted(level, target, via);
             return;
@@ -108,7 +135,7 @@ public final class DeepErase {
         noteErased(target);
         String name = key(target);
         long t0 = System.nanoTime();
-        BANNED.add(name);
+        BANNED().get().add(name);
         Class<?>[] owner = OwnerClasses.of(target.getClass());
         searched = owner;
         try {
@@ -119,11 +146,14 @@ public final class DeepErase {
         Job job = new Job(target.getClass(), by == null ? null : by.getUUID());
         job.bodies.add(target);
         job.name = target.getName();
-        JOBS.put(name, job);
+        JOBS().get().put(name, job);
     }
 
     /** The same, and from now on whoever puts in another one of its kind is gone after. */
     public static void eraseFull(ServerLevel level, Entity target, String via, ServerPlayer by) {
+        if (com.hmbre.verify.GenericSparringMob.spared(target)) {
+            return;
+        }
         if (eligible(target)) {
             Revivers.after(level, target);
             stopDrivers(target.getClass());
@@ -154,6 +184,9 @@ public final class DeepErase {
 
     /** One of a crowd: the search and the ban are done once for all of them. */
     public static void noteErased(Entity body) {
+        if (com.hmbre.verify.GenericSparringMob.spared(body)) {
+            return;
+        }
         if (eligible(body)) {
             Comebacks.erased(body);
         }
@@ -161,6 +194,9 @@ public final class DeepErase {
 
     /** A body of a kind that is not let in any more is in the level all the same. */
     public static void noteReturned(ServerLevel level, Entity body) {
+        if (com.hmbre.verify.GenericSparringMob.spared(body)) {
+            return;
+        }
         if (eligible(body)) {
             Comebacks.returned(level, body);
             Revivers.found(level, body);
@@ -175,7 +211,11 @@ public final class DeepErase {
      */
     public static void onJoin(EntityJoinLevelEvent event) {
         Entity e = event.getEntity();
-        if (!BANNED.contains(key(e))) {
+        if (event.getLevel() instanceof ServerLevel in && eligible(e) && Seams.arrives(in, e)) {
+            EventAnchor.cancel(event);
+            return;
+        }
+        if (!BANNED().get().contains(key(e))) {
             if (!(event.getLevel() instanceof ServerLevel level) || !eligible(e)) {
                 return;
             }
@@ -193,9 +233,9 @@ public final class DeepErase {
             outside(level, e);
             // also closes the ways in that ask nobody
             if (LevelAccess.entities(level).knownUuids.add(e.getUUID())) {
-                TAKEN.add(new Taken(level, e.getUUID(), ticks + 5));
+                TAKEN().get().add(new Taken(level, e.getUUID(), ticks + 5));
             }
-            REFUSED.add(e);
+            REFUSED().get().add(e);
         }
         EventAnchor.cancel(event);
     }
@@ -207,7 +247,7 @@ public final class DeepErase {
 
     /** With the JVM agent bodies are refused before there is an event. That must not make a difference. */
     static void turnedAway(ServerLevel level, Entity body) {
-        if (eligible(body) && (BANNED.contains(key(body)) || Comebacks.follows(body))) {
+        if (eligible(body) && (BANNED().get().contains(key(body)) || Comebacks.follows(body))) {
             outside(level, body);
         }
     }
@@ -221,38 +261,39 @@ public final class DeepErase {
         }
         Comebacks.tick(server);
         Revivers.tick(server);
-        if (BANNED.isEmpty()) {
+        Seams.tick(server);
+        if (BANNED().get().isEmpty()) {
             return;
         }
         ticks++;
-        for (Iterator<Taken> it = TAKEN.iterator(); it.hasNext(); ) {
+        for (Iterator<Taken> it = TAKEN().get().iterator(); it.hasNext(); ) {
             Taken t = it.next();
             if (ticks >= t.until) {
                 it.remove();
                 LevelAccess.entities(t.level).knownUuids.remove(t.id);
             }
         }
-        if (!REFUSED.isEmpty()) {
-            REFUSED.forEach(EventAnchor::detach); // never entered, but may listen already
-            REFUSED.clear();
+        if (!REFUSED().get().isEmpty()) {
+            REFUSED().get().forEach(EventAnchor::detach); // never entered, but may listen already
+            REFUSED().get().clear();
         }
-        if (JOBS.isEmpty() && ticks % PATROL_TICKS != 0) {
+        if (JOBS().get().isEmpty() && ticks % PATROL_TICKS != 0) {
             return;
         }
         Map<String, List<Entity>> found = new LinkedHashMap<>();
         Map<Entity, ServerLevel> where = new java.util.IdentityHashMap<>();
         for (ServerLevel level : server.getAllLevels()) {
             for (Entity e : EntityResolver.allReachable(level)) {
-                if (e != null && BANNED.contains(key(e))) {
+                if (e != null && BANNED().get().contains(key(e))) {
                     found.computeIfAbsent(key(e), k -> new ArrayList<>()).add(e);
                     where.put(e, level);
                 }
             }
         }
         for (Map.Entry<String, List<Entity>> f : found.entrySet()) {
-            JOBS.computeIfAbsent(f.getKey(), k -> new Job(f.getValue().get(0).getClass(), null));
+            JOBS().get().computeIfAbsent(f.getKey(), k -> new Job(f.getValue().get(0).getClass(), null));
         }
-        for (Iterator<Map.Entry<String, Job>> it = JOBS.entrySet().iterator(); it.hasNext(); ) {
+        for (Iterator<Map.Entry<String, Job>> it = JOBS().get().entrySet().iterator(); it.hasNext(); ) {
             Map.Entry<String, Job> entry = it.next();
             Job job = entry.getValue();
             List<Entity> bodies = found.getOrDefault(entry.getKey(), List.of());
@@ -306,33 +347,36 @@ public final class DeepErase {
     }
 
     public static boolean isBanned(String type) {
-        return BANNED.contains(type);
+        return BANNED().get().contains(type);
     }
 
     public static boolean isBanned(Class<?> type) {
-        return BANNED.contains(OwnerClasses.plainName(type));
+        return BANNED().get().contains(OwnerClasses.plainName(type));
     }
 
     public static void clear() {
-        BANNED.clear();
-        JOBS.clear();
+        BANNED().get().clear();
+        JOBS().get().clear();
         Comebacks.clear();
         Revivers.clear();
+        Seams.clear();
         letDrive(null);
     }
 
     public static void unban(Class<?> type) {
-        BANNED.remove(OwnerClasses.plainName(type));
-        JOBS.remove(OwnerClasses.plainName(type));
+        BANNED().get().remove(OwnerClasses.plainName(type));
+        JOBS().get().remove(OwnerClasses.plainName(type));
         Revivers.unban(type);
+        Seams.unban(type);
         letDrive(type.getName());
     }
 
     public static void onServerStopped() {
-        JOBS.clear();
-        TAKEN.clear();
-        REFUSED.clear();
+        JOBS().get().clear();
+        TAKEN().get().clear();
+        REFUSED().get().clear();
         Comebacks.clear();
         Revivers.onServerStopped();
+        Seams.onServerStopped();
     }
 }

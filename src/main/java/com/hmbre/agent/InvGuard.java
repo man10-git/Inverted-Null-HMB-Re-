@@ -37,7 +37,7 @@ public final class InvGuard {
             return true;
         }
         ClassLoader game = inventory == null ? null : inventory.getClass().getClassLoader();
-        return BodyGuard.walkAllowed(game,
+        return Hooks.walkAllowed(game,
                 inventory == null ? "Inventory" : inventory.getClass().getName());
     }
 

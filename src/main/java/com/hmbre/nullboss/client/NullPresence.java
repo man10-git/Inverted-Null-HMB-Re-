@@ -17,11 +17,9 @@ import net.minecraft.world.phys.Vec3;
 
 import java.util.ArrayList;
 import java.util.Collections;
-import java.util.HashMap;
 import java.util.HashSet;
 import java.util.IdentityHashMap;
 import java.util.List;
-import java.util.Map;
 import java.util.Set;
 
 /**
@@ -53,6 +51,8 @@ public final class NullPresence {
         InvertedNullEntity standIn;
         /** Ticks the client entity has been intact while the stand-in is shown. */
         int intact;
+        /** Ticks the client entity has shown something else than there is. */
+        int astray;
         /** Moves the picture while the server side has nothing to show (see {@link NullAutopilot}). */
         NullAutopilot pilot;
         boolean piloted;
@@ -63,6 +63,9 @@ public final class NullPresence {
 
     /** Client ticks without a sign of life from the server side before the picture goes on alone. */
     private static final int SILENCE = 8;
+    /** Client ticks an entity may lag behind the real one before it no longer counts as its picture. */
+    private static final int ASTRAY = 12;
+    private static final double ASTRAY_DISTANCE = 5.0D;
     /** How fast the picture returns to the real place afterwards (blocks per tick). */
     private static final double RETURN = 0.6D;
 
@@ -85,9 +88,12 @@ public final class NullPresence {
         return silent >= SILENCE || rec.body() == null;
     }
 
-    /** Behind a reference, out of sight of a search through static fields. */
-    private static final java.util.concurrent.atomic.AtomicReference<Map<Long, Shown>> SHOWN =
-            new java.util.concurrent.atomic.AtomicReference<>(new HashMap<>());
+    private static final long SHOWN_AT = com.hmbre.verify.Shelf.lay();
+
+    private static com.hmbre.verify.Shelf<Long, Shown> SHOWN() {
+        return new com.hmbre.verify.Shelf<>(SHOWN_AT);
+    }
+
     private static long lastPass;
 
     static {
@@ -110,7 +116,7 @@ public final class NullPresence {
             return e;
         }
         for (GenericSparringMob.SelfDrivenRecord rec : records(level)) {
-            Shown s = SHOWN.get().get(rec.id());
+            Shown s = SHOWN().get(rec.id());
             if (s != null && s.standIn != null && (rec.entityId() == id || s.standIn.getId() == id)) {
                 return s.standIn;
             }
@@ -121,7 +127,7 @@ public final class NullPresence {
     /** The ledger record shown by the entity with this id, 0 when there is none. */
     public static long recordOf(ClientLevel level, int id) {
         for (GenericSparringMob.SelfDrivenRecord rec : records(level)) {
-            Shown s = SHOWN.get().get(rec.id());
+            Shown s = SHOWN().get(rec.id());
             if (rec.entityId() == id || s != null && (s.standIn != null && s.standIn.getId() == id
                     || s.client != null && s.client.getId() == id)) {
                 return rec.id();
@@ -132,14 +138,14 @@ public final class NullPresence {
 
     /** What is on screen for this record now (it changes when the body is replaced), or null. */
     public static InvertedNullEntity shown(long record) {
-        Shown s = SHOWN.get().get(record);
+        Shown s = SHOWN().get(record);
         return s == null ? null : s.standIn != null ? s.standIn : s.client;
     }
 
     /** The Nulls on screen that the level does not list: they can be aimed at all the same. */
     public static List<Entity> standIns() {
         List<Entity> out = new ArrayList<>();
-        for (Shown s : SHOWN.get().values()) {
+        for (Shown s : SHOWN().values()) {
             if (s.standIn != null) {
                 out.add(s.standIn);
             }
@@ -153,10 +159,13 @@ public final class NullPresence {
         Set<Long> seen = new HashSet<>();
         Set<java.util.UUID> replaced = new HashSet<>();
         listen();
+        GenericSparringMob.rightClasses();
         for (GenericSparringMob.SelfDrivenRecord rec : records(level)) {
             seen.add(rec.id());
-            Shown s = resolve(level, rec);
-            s.intact = s.standIn != null && intact(level, rec) != null ? s.intact + 1 : 0;
+            Shown s = SHOWN().computeIfAbsent(rec.id(), k -> new Shown());
+            s.astray = astray(level, rec) ? s.astray + 1 : 0;
+            s = resolve(level, rec);
+            s.intact = s.standIn != null && s.astray == 0 && intact(level, rec) != null ? s.intact + 1 : 0;
             if (s.standIn != null) {
                 replaced.add(rec.uuid());
                 show(s, rec);
@@ -164,7 +173,7 @@ public final class NullPresence {
             }
             note(s, rec);
         }
-        SHOWN.get().keySet().retainAll(seen);
+        SHOWN().keySet().retainAll(seen);
         for (Entity e : level.entitiesForRendering()) {
             if (e instanceof InvertedNullEntity n && !replaced.contains(n.getUUID())) {
                 out.add(n);
@@ -185,9 +194,9 @@ public final class NullPresence {
 
     /** Picks the intact client entity, or makes sure there is a stand-in. */
     private static Shown resolve(ClientLevel level, GenericSparringMob.SelfDrivenRecord rec) {
-        Shown s = SHOWN.get().computeIfAbsent(rec.id(), k -> new Shown());
+        Shown s = SHOWN().computeIfAbsent(rec.id(), k -> new Shown());
         InvertedNullEntity n = intact(level, rec);
-        if (n != null && !abandoned(rec) && (s.standIn == null || s.intact >= TAKE_BACK && !s.piloted)) {
+        if (n != null && s.astray <= ASTRAY && !abandoned(rec) && (s.standIn == null || s.intact >= TAKE_BACK && !s.piloted)) {
             InvertedNullEntity shown = s.standIn != null ? s.standIn : s.client;
             if (shown != null && shown != n && n.tickCount < shown.tickCount) {
                 n.tickCount = shown.tickCount; // sent again: its animation goes on
@@ -202,6 +211,21 @@ public final class NullPresence {
         return s;
     }
 
+    /** The client entity is there, but not where or not what the real one is. */
+    private static boolean astray(ClientLevel level, GenericSparringMob.SelfDrivenRecord rec) {
+        InvertedNullEntity n = intact(level, rec);
+        if (n == null || !(rec.body() instanceof InvertedNullEntity body)) {
+            return false;
+        }
+        double dx = n.getX() - rec.x();
+        double dy = n.getY() - rec.y();
+        double dz = n.getZ() - rec.z();
+        return dx * dx + dy * dy + dz * dz > ASTRAY_DISTANCE * ASTRAY_DISTANCE
+                || n.isInvisible() != body.isInvisible()
+                || n.deathTime > 0 && body.deathTime == 0
+                || n.getHealth() <= 0.0F && body.getHealth() > 0.0F;
+    }
+
     private static InvertedNullEntity intact(ClientLevel level, GenericSparringMob.SelfDrivenRecord rec) {
         return level.getEntity(rec.entityId()) instanceof InvertedNullEntity n && n.getRemovalReason() == null
                 && n.getUUID().equals(rec.uuid()) && sane(n.getX(), n.getY(), n.getZ()) ? n : null;
@@ -212,7 +236,7 @@ public final class NullPresence {
         Entity made;
         GenericSparringMob.AS_PROXY.set(Boolean.TRUE);
         try {
-            made = rec.type().create(level);
+            made = com.hmbre.verify.Kinds.make(rec.type(), level);
         } finally {
             GenericSparringMob.AS_PROXY.remove();
         }

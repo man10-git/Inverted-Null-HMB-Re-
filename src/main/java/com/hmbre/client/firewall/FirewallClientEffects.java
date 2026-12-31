@@ -13,7 +13,12 @@ import java.util.UUID;
 
 /** Client-only, per-player visual state. It is deliberately independent of HMB defense. */
 public final class FirewallClientEffects {
-    private static final Map<UUID, FirewallEffect> EFFECTS = new HashMap<>();
+    private static final long EFFECTS_AT =
+            com.hmbre.agent.Vault.Cell.<Map<UUID, FirewallEffect>>lay(new HashMap<UUID, FirewallEffect>());
+
+    private static com.hmbre.agent.Vault.Cell<Map<UUID, FirewallEffect>> EFFECTS() {
+        return new com.hmbre.agent.Vault.Cell<>(EFFECTS_AT);
+    }
 
     public static void trigger(UUID playerId, FirewallVisualPacket.Type type, Vec3 worldDirection) {
         Minecraft minecraft = Minecraft.getInstance();
@@ -28,9 +33,9 @@ public final class FirewallClientEffects {
         if (player == null) return;
 
         float time = minecraft.level.getGameTime() + minecraft.getFrameTime();
-        FirewallEffect previous = EFFECTS.get(playerId);
+        FirewallEffect previous = EFFECTS().get().get(playerId);
         if (previous != null && previous.isExpired(time)) {
-            EFFECTS.remove(playerId);
+            EFFECTS().get().remove(playerId);
             previous = null;
         }
         // Hit again while the barrier stands: it lights up. One that is already falling is built anew.
@@ -51,7 +56,7 @@ public final class FirewallClientEffects {
         }
         int selected = FirewallAnimator.closestIdleCore(playerId, direction.lengthSquared() < 1.0E-6F
                 ? new Vector3f(0.0F, 0.0F, 1.0F) : FirewallEffect.toBody(direction, bodyYaw), time);
-        EFFECTS.put(playerId, new FirewallEffect(type, minecraft.level.getGameTime(),
+        EFFECTS().get().put(playerId, new FirewallEffect(type, minecraft.level.getGameTime(),
                 direction, bodyYaw, from, selected));
     }
 
@@ -68,9 +73,9 @@ public final class FirewallClientEffects {
         if (hidden(playerId)) {
             return null;
         }
-        FirewallEffect effect = EFFECTS.get(playerId);
+        FirewallEffect effect = EFFECTS().get().get(playerId);
         if (effect != null && effect.isExpired(time)) {
-            EFFECTS.remove(playerId);
+            EFFECTS().get().remove(playerId);
             return null;
         }
         return effect;
@@ -84,11 +89,11 @@ public final class FirewallClientEffects {
 
     static void tick(Minecraft minecraft) {
         if (minecraft.level == null) {
-            EFFECTS.clear();
+            EFFECTS().get().clear();
             return;
         }
         float time = minecraft.level.getGameTime() + minecraft.getFrameTime();
-        EFFECTS.values().removeIf(effect -> effect.isExpired(time));
+        EFFECTS().get().values().removeIf(effect -> effect.isExpired(time));
     }
 
     private FirewallClientEffects() {}

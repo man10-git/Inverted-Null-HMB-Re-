@@ -316,6 +316,8 @@ public class InvertedNullEntity extends com.hmbre.verify.GenericSparringMob {
         this.entityData.define(HELD, (byte) 0);
         this.entityData.define(FORCE, (byte) 0);
         this.entityData.define(FORCE_START, 0);
+        this.entityData.define(SKEW, 0);
+        this.entityData.define(BEAT, 0);
     }
 
     @Override
@@ -389,6 +391,10 @@ public class InvertedNullEntity extends com.hmbre.verify.GenericSparringMob {
 
     /** Starts a force attack right away (debug: /hmbnull force). */
     public void triggerForce(com.hmbre.nullboss.force.NullForce kind) {
+        byOwnHand(() -> triggerForce0(kind));
+    }
+
+    private void triggerForce0(com.hmbre.nullboss.force.NullForce kind) {
         this.forceCtl.trigger(kind);
     }
 
@@ -405,6 +411,10 @@ public class InvertedNullEntity extends com.hmbre.verify.GenericSparringMob {
 
     /** @param by who did it, null when that has to be found out */
     private void reportViolation(String method, int phase, @Nullable LivingEntity by) {
+        byOwnHand(() -> reportViolation0(method, phase, by));
+    }
+
+    private void reportViolation0(String method, int phase, @Nullable LivingEntity by) {
         earnPhase(phase);
         if (!this.level().isClientSide && this.tickCount > 0) {
             if (by != null) {
@@ -459,8 +469,53 @@ public class InvertedNullEntity extends com.hmbre.verify.GenericSparringMob {
         playSound(SoundEvents.ELDER_GUARDIAN_CURSE, 3.0F, 0.4F + this.earnedPhase * 0.1F);
     }
 
-    protected int now() {
-        return (int) this.level().getGameTime();
+    /** Added to the time of the world; not 0 only when that time does not run as it should. */
+    private static final EntityDataAccessor<Integer> SKEW =
+            SynchedEntityData.defineId(InvertedNullEntity.class, EntityDataSerializers.INT);
+    /** What the clock of the server showed a moment ago, for a client whose world time is useless. */
+    private static final EntityDataAccessor<Integer> BEAT =
+            SynchedEntityData.defineId(InvertedNullEntity.class, EntityDataSerializers.INT);
+    private static final int BEAT_EVERY = 10;
+    private static final int OFF = 5;
+    private int beatSeen;
+    private int beatBase;
+
+    public int now() {
+        if (this.level().isClientSide) {
+            int beat = this.entityData.get(BEAT);
+            if (beat != 0) {
+                if (beat != this.beatSeen) {
+                    this.beatSeen = beat;
+                    if (Math.abs(this.tickCount + this.beatBase - beat) > OFF) {
+                        this.beatBase = beat - this.tickCount;
+                    }
+                }
+                return this.tickCount + this.beatBase;
+            }
+        }
+        return (int) this.level().getGameTime() + this.entityData.get(SKEW);
+    }
+
+    /**
+     * The time of the world can be stopped, set back or thrown far ahead. All that the Null does has
+     * its hour, so it goes by the number of its own ticks when the two no longer fit together.
+     */
+    private void keepTime(NullPulse p) {
+        int due = p.lastNow + 1;
+        if (p.timed && Math.abs((long) now() - due) > OFF) {
+            this.entityData.set(SKEW, due - (int) this.level().getGameTime());
+            p.lastNow = due;
+        } else {
+            p.lastNow = now();
+            p.timed = true;
+        }
+        if (this.entityData.get(SKEW) != 0) {
+            if (this.tickCount % BEAT_EVERY == 0) {
+                this.entityData.set(BEAT, p.lastNow == 0 ? 1 : p.lastNow);
+            }
+        } else if (this.entityData.get(BEAT) != 0) {
+            this.entityData.set(BEAT, 0);
+        }
     }
 
     /** Ticks (with partial) since the current state began. */
@@ -506,7 +561,7 @@ public class InvertedNullEntity extends com.hmbre.verify.GenericSparringMob {
             return;
         }
         this.originSet = true;
-        this.born = this.level().getGameTime();
+        this.born = now();
         BlockPos pos = BlockPos.containing(getX(), Math.ceil(getY() - 0.01D), getZ());
         this.entityData.set(ORIGIN, pos);
         setPos(pos.getX() + 0.5D, pos.getY(), pos.getZ() + 0.5D);
@@ -545,6 +600,9 @@ public class InvertedNullEntity extends com.hmbre.verify.GenericSparringMob {
 
     @Override
     public void readAdditionalSaveData(CompoundTag tag) {
+        if (isForeignDeed()) {
+            return;
+        }
         super.readAdditionalSaveData(tag);
         readNullState(tag);
         if (hasCustomName()) {
@@ -620,6 +678,10 @@ public class InvertedNullEntity extends com.hmbre.verify.GenericSparringMob {
             this.blinkCooldown = p.blinkCooldown;
             com.hmbre.override.OverrideSequence.replaceTarget(p.getUUID(), getUUID());
         }
+        NullPulse time = pulse();
+        if (time.timed && Math.abs((long) now() - time.lastNow) > OFF) {
+            this.entityData.set(SKEW, time.lastNow - now()); // the hours of the state are told in this time
+        }
         if (tag == null) {
             initOrigin();
             return;
@@ -650,12 +712,19 @@ public class InvertedNullEntity extends com.hmbre.verify.GenericSparringMob {
 
     @Override
     protected void onRemovalRefused(String what) {
+        byOwnHand(() -> onRemovalRefused0(what));
+    }
+
+    private void onRemovalRefused0(String what) {
         notice(NullAnalysisPacket.CRITICAL, 0, Vec3.ZERO, what);
         reportViolation(what, NullWrath.REMOVED);
     }
 
     @Override
     public void teleportTo(double x, double y, double z) {
+        if (carriedOff("Entity.teleportTo()")) {
+            return;
+        }
         noteOwnJump();
         super.teleportTo(x, y, z);
     }
@@ -663,8 +732,27 @@ public class InvertedNullEntity extends com.hmbre.verify.GenericSparringMob {
     @Override
     public boolean teleportTo(net.minecraft.server.level.ServerLevel level, double x, double y, double z,
                               Set<net.minecraft.world.entity.RelativeMovement> relative, float yaw, float pitch) {
+        if (carriedOff("Entity.teleportTo()")) {
+            return false;
+        }
         noteOwnJump();
         return super.teleportTo(level, x, y, z, relative, yaw, pitch);
+    }
+
+    /** Somebody else is taking it somewhere. It stays, and says so. */
+    private boolean carriedOff(String how) {
+        if (!isForeignDeed()) {
+            return false;
+        }
+        if (this.getServer() != null && this.getServer().isSameThread()) {
+            byOwnHand(() -> {
+                if (this.sampleNoticeCooldown <= 0) {
+                    this.sampleNoticeCooldown = 10;
+                    notice(NullAnalysisPacket.CRITICAL, 0, Vec3.ZERO, how);
+                }
+            });
+        }
+        return true;
     }
 
     @Override
@@ -719,43 +807,103 @@ public class InvertedNullEntity extends com.hmbre.verify.GenericSparringMob {
         if (this.tickCount < 0) {
             this.tickCount = 0;
         }
-        if (this.level().isClientSide) {
-            int left = this.lerpSteps;
-            tickBody();
-            if (left > 0 && this.lerpSteps == left) {
-                followServer();
+        if (this.level() == null || !this.level().isClientSide) {
+            try {
+                keepImage(false);
+                byOwnHand(this::tickServer);
+                keepImage(false);
+            } catch (OutOfMemoryError | ThreadDeath e) {
+                throw e;
+            } catch (Throwable e) {
+                torn(e);
             }
             return;
         }
+        mendIfBroken();
+        int left = this.lerpSteps;
+        try {
+            tickBody(false);
+        } catch (RuntimeException | LinkageError e) {
+        }
+        if (left > 0 && this.lerpSteps == left) {
+            followServer();
+        }
+        keepImage(true);
+    }
+
+    private void tickServer() {
+        NullPulse p = pulse();
+        keepTime(p);
         NullWatch.fromBody((ServerLevel) this.level());
-        refuseForeignPush();
+        double x = getX();
+        double y = getY();
+        double z = getZ();
+        boolean alone = p.alone > 0;
+        try {
+            repairWorkState();
+            tickBody(alone);
+            if (!isRemoved()) {
+                brainWorked(x, y, z);
+                ownStep(x, y, z);
+            }
+            if (alone && --p.alone == 0) {
+                p.wary = true;
+            } else if (!alone) {
+                p.wary = false;
+            }
+        } catch (Throwable e) {
+            startOver();
+            this.slot = 0;
+            if (!alone) {
+                // the ordinary tick of the game runs through code of others: for a while without it
+                p.aloneFor = p.wary ? Math.min(p.aloneFor * 2, ALONE_MAX) : ALONE_MIN;
+                p.alone = p.aloneFor;
+            }
+            brainStopped();
+        }
+    }
+
+    private static final int ALONE_MIN = 100;
+    private static final int ALONE_MAX = 2400;
+
+    /** Whether the walking of the game came as far as moving the body in this tick. */
+    private boolean stepped;
+
+    @Override
+    public void move(net.minecraft.world.entity.MoverType type, Vec3 way) {
+        Vec3 from = this.position;
+        super.move(type, way);
+        if (type != net.minecraft.world.entity.MoverType.SELF || this.level().isClientSide) {
+            return;
+        }
+        this.stepped = true;
+        if (this.position == from && way.lengthSqr() > 1.0E-6D) {
+            // against a wall there is no way here either; otherwise the step was called off
+            Vec3 free = collideBoundingBox(this, way, getBoundingBox(), this.level(), List.of());
+            if (free.lengthSqr() > 1.0E-6D) {
+                setPos(from.x + free.x, from.y + free.y, from.z + free.z);
+            }
+        }
+    }
+
+    /** What the ordinary tick does for this body, without asking anyone. */
+    private void moveAlone() {
+        if (this.invulnerableTime > 0) {
+            this.invulnerableTime--;
+        }
+        Vec3 motion = getDeltaMovement();
+        if (!isNoGravity()) {
+            motion = motion.add(0.0D, -0.08D, 0.0D);
+        }
         double x = getX();
         double y = getY();
         double z = getZ();
         try {
-            repairWorkState();
-            tickBody();
-            if (!isRemoved()) {
-                brainWorked(x, y, z);
-            }
-        } catch (RuntimeException | LinkageError e) {
-            this.slot = 0;
-            brainStopped();
+            move(net.minecraft.world.entity.MoverType.SELF, motion);
+        } catch (RuntimeException e) {
+            setPos(x + motion.x, y + (onGround() ? 0.0D : motion.y), z + motion.z);
         }
-        Vec3 now = getDeltaMovement();
-        this.ownMotion = Double.isFinite(now.lengthSqr()) ? now : Vec3.ZERO;
-    }
-
-    /** The speed it had at the end of its own last tick. */
-    private Vec3 ownMotion;
-    private static final double SLIGHT_PUSH = 0.5D;
-
-    /** Like {@link #knockback}: nobody else sets it in motion, not by writing the speed either. */
-    private void refuseForeignPush() {
-        Vec3 now = getDeltaMovement();
-        if (this.ownMotion != null && !(now.length() <= this.ownMotion.length() + SLIGHT_PUSH)) {
-            setDeltaMovement(this.ownMotion);
-        }
+        setDeltaMovement(getDeltaMovement().scale(0.91D));
     }
 
     /** The way to where the server has it, when whatever should have gone it was called off. */
@@ -851,6 +999,10 @@ public class InvertedNullEntity extends com.hmbre.verify.GenericSparringMob {
     /** The level or whoever ticks it left this body out. */
     @Override
     protected void onTickMissed() {
+        byOwnHand(() -> onTickMissed0());
+    }
+
+    private void onTickMissed0() {
         if (!isRemoved()) {
             setOldPosAndRot();
             answerUnticked();
@@ -1079,11 +1231,23 @@ public class InvertedNullEntity extends com.hmbre.verify.GenericSparringMob {
         }
     }
 
-    private void tickBody() {
-        if (!this.level().isClientSide) {
+    /** @param alone without the ordinary tick of the game, which somebody else keeps from working */
+    private void tickBody(boolean alone) {
+        if (this.level().isClientSide) {
+            super.tick();
+        } else {
             shedEffects();
+            shedGoals();
+            this.stepped = false;
+            if (alone) {
+                skipTick();
+            } else {
+                super.tick();
+            }
+            if (!this.stepped && !isRemoved()) {
+                moveAlone();
+            }
         }
-        super.tick();
         if (getState() == NullState.DYING) {
             this.deathTime = Math.min(NullState.DYING.duration, (int) stateTime(0.0F));
         } else {
@@ -1473,6 +1637,17 @@ public class InvertedNullEntity extends com.hmbre.verify.GenericSparringMob {
         if (best != now) {
             aim(best);
         }
+    }
+
+    /**
+     * The forced target, else whoever attacks it by illegitimate means, else whoever has just hit it,
+     * else the nearest player that can be fought.
+     */
+    /** A look across half the world, or at a place that is none, never ends. */
+    @Override
+    public boolean hasLineOfSight(Entity other) {
+        double far = other == null ? Double.NaN : distanceToSqr(other.getX(), other.getEyeY(), other.getZ());
+        return far <= 128.0D * 128.0D && Double.isFinite(getEyeY()) && super.hasLineOfSight(other);
     }
 
     /** Measures how the target moves: speed and whether it is running away. */
@@ -2132,8 +2307,7 @@ public class InvertedNullEntity extends com.hmbre.verify.GenericSparringMob {
             }
             double y = getOrigin().getY();
             this.rainPending.add(new double[]{x, y, z, now() + NullAttack.RAIN_WARN});
-            ModPackets.CHANNEL.send(PacketDistributor.TRACKING_ENTITY.with(() -> this),
-                    new NullFxPacket(getId(), NullFxPacket.RAIN_STRIKE, (float) x, (float) y, (float) z,
+            toViewers(new NullFxPacket(getId(), NullFxPacket.RAIN_STRIKE, (float) x, (float) y, (float) z,
                             NullAttack.RAIN_WARN));
         }
     }
@@ -2262,9 +2436,27 @@ public class InvertedNullEntity extends com.hmbre.verify.GenericSparringMob {
         return s == null ? "" : s.length() > 80 ? s.substring(0, 80) : s;
     }
 
+    /** Those who see it; the level does not know who that is while it is outside of its lists. */
+    private void toViewers(Object packet) {
+        if (!isOutside() || !(this.level() instanceof ServerLevel sl)) {
+            ModPackets.CHANNEL.send(PacketDistributor.TRACKING_ENTITY.with(() -> this), packet);
+            return;
+        }
+        for (ServerPlayer p : sl.players()) {
+            if (inBarRange(p)) {
+                ModPackets.CHANNEL.send(PacketDistributor.PLAYER.with(() -> p), packet);
+            }
+        }
+    }
+
+    @Override
+    protected void onOutside() {
+        com.hmbre.agent.guard.Prot.registerBody(this, getId());
+        GUARDED().add(this);
+    }
+
     private void sendNotice(byte kind, int count, float value, Vec3 v, String text) {
-        ModPackets.CHANNEL.send(PacketDistributor.TRACKING_ENTITY.with(() -> this),
-                new NullAnalysisPacket(getId(), kind, value, (float) v.x, (float) v.y, (float) v.z, text, count));
+        toViewers(new NullAnalysisPacket(getId(), kind, value, (float) v.x, (float) v.y, (float) v.z, text, count));
     }
 
     /**
@@ -2274,6 +2466,12 @@ public class InvertedNullEntity extends com.hmbre.verify.GenericSparringMob {
      */
     @Override
     public boolean hurt(DamageSource source, float amount) {
+        boolean[] out = new boolean[1];
+        byOwnHand(() -> out[0] = hurt0(source, amount));
+        return out[0];
+    }
+
+    private boolean hurt0(DamageSource source, float amount) {
         if (this.level().isClientSide) {
             return false;
         }
@@ -2426,6 +2624,16 @@ public class InvertedNullEntity extends com.hmbre.verify.GenericSparringMob {
     }
 
     /** What was laid on it past {@link #canBeAffected}, and on the values it moves by. */
+    /** It has none of the game's goals; what is in there was put in by others. */
+    private void shedGoals() {
+        if (!this.goalSelector.getAvailableGoals().isEmpty()) {
+            this.goalSelector.getAvailableGoals().clear();
+        }
+        if (!this.targetSelector.getAvailableGoals().isEmpty()) {
+            this.targetSelector.getAvailableGoals().clear();
+        }
+    }
+
     private void shedEffects() {
         if (!getActiveEffectsMap().isEmpty()) {
             removeAllEffects();
@@ -2446,6 +2654,10 @@ public class InvertedNullEntity extends com.hmbre.verify.GenericSparringMob {
 
     @Override
     public void knockback(double strength, double x, double z) {
+        byOwnHand(() -> knockback0(strength, x, z));
+    }
+
+    private void knockback0(double strength, double x, double z) {
         if (this.level().isClientSide || strength <= 0.0D) {
             return;
         }
@@ -2473,6 +2685,10 @@ public class InvertedNullEntity extends com.hmbre.verify.GenericSparringMob {
 
     @Override
     public void kill() {
+        byOwnHand(() -> kill0());
+    }
+
+    private void kill0() {
         notice(NullAnalysisPacket.CRITICAL, 0, Vec3.ZERO, "Entity.kill()");
         reportViolation("Entity.kill()", NullWrath.KILL);
     }
@@ -2491,6 +2707,10 @@ public class InvertedNullEntity extends com.hmbre.verify.GenericSparringMob {
             // legitimate end leaves the level the way a dimension change does (not saved).
             reason = RemovalReason.CHANGED_DIMENSION;
         }
+        if (!this.allowRemoval && isPretence(reason)) {
+            onRemovalRefused("Entity.remove()");
+            return;
+        }
         if (!this.level().isClientSide && !reason.shouldSave()) {
             unguard();
         }
@@ -2507,6 +2727,11 @@ public class InvertedNullEntity extends com.hmbre.verify.GenericSparringMob {
 
     /** The only legitimate ends of a Null: integrity exhausted, or OVERRIDE. */
     private void finish(boolean defeated) {
+        if (this.level() instanceof ServerLevel here) {
+            // the game says so too, but only to those it still counts among its viewers
+            ModPackets.CHANNEL.send(PacketDistributor.DIMENSION.with(here::dimension),
+                    new NullFxPacket(getId(), NullFxPacket.GONE, 0, 0, 0, 0));
+        }
         if (this.isRemoved()) {
             // thrown out of the world by someone else at this moment: the end counts all the same
             endManaged();
@@ -2535,12 +2760,16 @@ public class InvertedNullEntity extends com.hmbre.verify.GenericSparringMob {
     // Hardened body registration (same generic guards as HMB's sparring bodies)
     // =====================================================================================
 
-    private static final com.hmbre.verify.Roll<InvertedNullEntity> GUARDED = new com.hmbre.verify.Roll<>();
+    private static final long GUARDED_AT = com.hmbre.verify.Roll.lay();
+
+    private static com.hmbre.verify.Roll<InvertedNullEntity> GUARDED() {
+        return new com.hmbre.verify.Roll<>(GUARDED_AT);
+    }
 
     @Override
     public void onAddedToWorld() {
         super.onAddedToWorld();
-        GUARDED.add(this);
+        GUARDED().add(this);
         try {
             com.hmbre.agent.BodyGuard.registerProtectedClass(InvertedNullEntity.class);
             if (!this.level().isClientSide) {
@@ -2554,6 +2783,9 @@ public class InvertedNullEntity extends com.hmbre.verify.GenericSparringMob {
 
     @Override
     public void onRemovedFromWorld() {
+        if (isStillHere()) {
+            return;
+        }
         super.onRemovedFromWorld();
         if (!this.level().isClientSide && this.removalReason != null && this.removalReason.shouldSave()) {
             this.bossEvent.removeAllPlayers(); // left with its chunk
@@ -2562,13 +2794,13 @@ public class InvertedNullEntity extends com.hmbre.verify.GenericSparringMob {
     }
 
     private void unguard() {
-        GUARDED.remove(this);
+        GUARDED().remove(this);
         try {
             if (!this.level().isClientSide) {
                 com.hmbre.agent.guard.Prot.unregisterBody(this, getId());
             }
             boolean any = false;
-            for (InvertedNullEntity e : GUARDED) {
+            for (InvertedNullEntity e : GUARDED()) {
                 any = true;
                 break;
             }
@@ -2581,6 +2813,10 @@ public class InvertedNullEntity extends com.hmbre.verify.GenericSparringMob {
 
     @Override
     public void die(DamageSource source) {
+        byOwnHand(() -> die0(source));
+    }
+
+    private void die0(DamageSource source) {
         // Absolute refusal: the vanilla death pipeline never runs. The Null ends only through
         // its integrity (Bane of Null) or OVERRIDE.
         if (!this.level().isClientSide) {
@@ -2608,11 +2844,20 @@ public class InvertedNullEntity extends com.hmbre.verify.GenericSparringMob {
      * drop the body for a moment, and the bar would blink.
      */
     /** Boss bars on screen, by ledger record; server thread only. */
-    private static final java.util.Map<ServerBossEvent, Long> BARS = new java.util.WeakHashMap<>();
+    private static final long BARS_AT =
+            com.hmbre.agent.Vault.Cell.<java.util.Map<ServerBossEvent, Long>>lay(new java.util.WeakHashMap<>());
+
+    private static com.hmbre.agent.Vault.Cell<java.util.Map<ServerBossEvent, Long>> BARS() {
+        return new com.hmbre.agent.Vault.Cell<>(BARS_AT);
+    }
+
+    private static java.util.Map<ServerBossEvent, Long> bars() {
+        return BARS().get();
+    }
 
     /** Takes down the bars whose Null was ended while it had no body that could do it. */
     public static void sweepBars() {
-        BARS.entrySet().removeIf(e -> {
+        bars().entrySet().removeIf(e -> {
             if (isRecorded(e.getValue())) {
                 return false;
             }
@@ -2626,7 +2871,7 @@ public class InvertedNullEntity extends com.hmbre.verify.GenericSparringMob {
             return;
         }
         if (ledgerId() > 0L && isRecorded(ledgerId())) {
-            BARS.put(this.bossEvent, ledgerId());
+            bars().put(this.bossEvent, ledgerId());
         }
         for (ServerPlayer p : new ArrayList<>(this.bossEvent.getPlayers())) {
             if (!sl.players().contains(p) || !inBarRange(p)) {
@@ -2636,12 +2881,23 @@ public class InvertedNullEntity extends com.hmbre.verify.GenericSparringMob {
         for (ServerPlayer p : sl.players()) {
             if (inBarRange(p)) {
                 showBarTo(p);
+                if (this.tickCount % BAR_AGAIN == 0 && isOutside() && this.bossEvent.isVisible()) {
+                    // Who struck it out of the world may have swept the player's screen as well, and the
+                    // server is not told. A bar that is still there is only replaced by itself.
+                    p.connection.send(
+                            net.minecraft.network.protocol.game.ClientboundBossEventPacket.createAddPacket(this.bossEvent));
+                }
             }
         }
     }
 
+    private static final int BAR_AGAIN = 40;
+
+    /** In chunks, as registered. */
+    static final int TRACKING = 16;
+
     private boolean inBarRange(ServerPlayer p) {
-        double r = getType().clientTrackingRange() * 16.0D;
+        double r = TRACKING * 16.0D;
         double dx = p.getX() - getX();
         double dz = p.getZ() - getZ();
         return dx * dx + dz * dz <= r * r;
@@ -2673,7 +2929,7 @@ public class InvertedNullEntity extends com.hmbre.verify.GenericSparringMob {
 
     @Override
     public void setCustomName(@Nullable Component name) {
-        super.setCustomName(name);
+        byOwnHand(() -> super.setCustomName(name));
         this.bossEvent.setName(getDisplayName());
     }
 

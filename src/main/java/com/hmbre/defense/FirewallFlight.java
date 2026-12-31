@@ -18,18 +18,23 @@ public final class FirewallFlight {
     }
 
     /** Server thread only. */
-    private static final Map<UUID, Wings> WINGS = new HashMap<>();
+    private static final long WINGS_AT =
+            com.hmbre.agent.Vault.Cell.<Map<UUID, Wings>>lay(new HashMap<UUID, Wings>());
+
+    private static com.hmbre.agent.Vault.Cell<Map<UUID, Wings>> WINGS() {
+        return new com.hmbre.agent.Vault.Cell<>(WINGS_AT);
+    }
 
     private FirewallFlight() {}
 
     public static void sync(ServerPlayer player, boolean worn) {
         Abilities can = player.getAbilities();
         if (worn) {
-            Wings wings = WINGS.get(player.getUUID());
+            Wings wings = WINGS().get().get(player.getUUID());
             if (wings == null) {
                 wings = new Wings();
                 wings.before = can.mayfly && player.gameMode.isSurvival();
-                WINGS.put(player.getUUID(), wings);
+                WINGS().get().put(player.getUUID(), wings);
             }
             if (!can.mayfly) {
                 can.mayfly = true; // also after a change of the game mode, or in a new body
@@ -38,7 +43,7 @@ public final class FirewallFlight {
             }
             return;
         }
-        Wings wings = WINGS.remove(player.getUUID());
+        Wings wings = WINGS().get().remove(player.getUUID());
         if (wings == null) {
             return;
         }
@@ -56,7 +61,7 @@ public final class FirewallFlight {
 
     /** The world starts to tick: from here on nothing the player decides. */
     static void begin(ServerPlayer player) {
-        Wings wings = WINGS.get(player.getUUID());
+        Wings wings = WINGS().get().get(player.getUUID());
         if (wings != null) {
             wings.flying = player.getAbilities().flying;
         }
@@ -64,7 +69,7 @@ public final class FirewallFlight {
 
     /** The world has ticked: nobody else brings them down. */
     static void end(ServerPlayer player) {
-        Wings wings = WINGS.get(player.getUUID());
+        Wings wings = WINGS().get().get(player.getUUID());
         if (wings != null && wings.flying && !player.getAbilities().flying) {
             player.getAbilities().flying = true;
             player.onUpdateAbilities();
@@ -75,6 +80,6 @@ public final class FirewallFlight {
     }
 
     static void forget(UUID player) {
-        WINGS.remove(player);
+        WINGS().get().remove(player);
     }
 }

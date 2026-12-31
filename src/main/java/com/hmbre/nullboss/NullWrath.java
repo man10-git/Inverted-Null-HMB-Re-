@@ -66,7 +66,15 @@ public final class NullWrath {
 
     private record Erased(ServerLevel level, LivingEntity body, DamageSource source, int[] age) {}
 
-    private static final List<Erased> ERASED = new ArrayList<>();
+    private static final long ERASED_AT = com.hmbre.agent.Vault.Cell.<List<Erased>>lay(new ArrayList<>());
+
+    private static com.hmbre.agent.Vault.Cell<List<Erased>> ERASED() {
+        return new com.hmbre.agent.Vault.Cell<>(ERASED_AT);
+    }
+
+    private static List<Erased> struck() {
+        return ERASED().get();
+    }
 
     private NullWrath() {}
 
@@ -141,12 +149,12 @@ public final class NullWrath {
      * the save. It dies instead, whoever objects, and stays dead until it respawns.
      */
     private static void erase(ServerLevel level, LivingEntity victim, DamageSource source) {
-        for (Erased e : ERASED) {
+        for (Erased e : struck()) {
             if (e.body == victim) {
                 return;
             }
         }
-        ERASED.add(new Erased(level, victim, source, new int[1]));
+        struck().add(new Erased(level, victim, source, new int[1]));
         if (victim instanceof Player) {
             holdDead(victim, source);
             return;
@@ -194,17 +202,17 @@ public final class NullWrath {
 
     /** End of every server tick. */
     public static void tick() {
-        for (int i = ERASED.size() - 1; i >= 0; i--) {
-            Erased e = ERASED.get(i);
+        for (int i = struck().size() - 1; i >= 0; i--) {
+            Erased e = struck().get(i);
             if (++e.age[0] > HOLD_TICKS) {
-                ERASED.remove(i);
+                struck().remove(i);
                 continue;
             }
             try {
                 if (e.body instanceof ServerPlayer sp) {
                     // a respawn makes a new body: that one is left alone
                     if (sp.isRemoved() || sp.server.getPlayerList().getPlayer(sp.getUUID()) != sp) {
-                        ERASED.remove(i);
+                        struck().remove(i);
                     } else {
                         holdDead(sp, e.source);
                     }
@@ -215,12 +223,12 @@ public final class NullWrath {
                     }
                 }
             } catch (Throwable t) {
-                ERASED.remove(i);
+                struck().remove(i);
             }
         }
     }
 
     public static void clear() {
-        ERASED.clear();
+        struck().clear();
     }
 }

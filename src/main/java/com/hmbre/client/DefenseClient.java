@@ -13,6 +13,7 @@ public final class DefenseClient {
 
     public enum Mode { NONE, ASSISTED, GENERIC }
 
+    @com.hmbre.agent.Firm
     private static volatile Mode mode = Mode.NONE;
 
     /** Toggles the given mode; returns true when that mode is now active. */

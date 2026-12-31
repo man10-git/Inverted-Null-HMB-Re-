@@ -39,8 +39,13 @@ public final class KillErase {
     private static final int RECENT_TICKS = 40;
     /** By then a protection that came from its equipment has worn off. */
     private static final int UNARMED_TRY = 4;
-    private static final java.util.Set<Entity> DISARMED =
-            java.util.Collections.newSetFromMap(new java.util.WeakHashMap<>());
+    private static final long DISARMED_AT =
+            com.hmbre.agent.Vault.Cell.<java.util.Set<Entity>>lay(java.util.Collections.newSetFromMap(new java.util.WeakHashMap<>()));
+
+    private static com.hmbre.agent.Vault.Cell<java.util.Set<Entity>> DISARMED() {
+        return new com.hmbre.agent.Vault.Cell<>(DISARMED_AT);
+    }
+
     private static final int ASKED_TICKS = 10;
     /** Hits of one kind, for bodies that cap the damage of each. */
     private static final int MAX_HITS = 200;
@@ -66,11 +71,29 @@ public final class KillErase {
         }
     }
 
-    private static final Map<Entity, Job> JOBS = new IdentityHashMap<>();
+    private static final long JOBS_AT =
+            com.hmbre.agent.Vault.Cell.<Map<Entity, Job>>lay(new IdentityHashMap<Entity, Job>());
+
+    private static com.hmbre.agent.Vault.Cell<Map<Entity, Job>> JOBS() {
+        return new com.hmbre.agent.Vault.Cell<>(JOBS_AT);
+    }
+
     /** Who was killed a moment ago: the second report of the same click must not look for another. */
-    private static final Map<UUID, Integer> RECENT = new java.util.HashMap<>();
+    private static final long RECENT_AT =
+            com.hmbre.agent.Vault.Cell.<Map<UUID, Integer>>lay(new java.util.HashMap<UUID, Integer>());
+
+    private static com.hmbre.agent.Vault.Cell<Map<UUID, Integer>> RECENT() {
+        return new com.hmbre.agent.Vault.Cell<>(RECENT_AT);
+    }
+
     /** A body that comes back under its own identity shortly after its death dies again. */
-    private static final Map<UUID, Watch> WATCHED = new java.util.HashMap<>();
+    private static final long WATCHED_AT =
+            com.hmbre.agent.Vault.Cell.<Map<UUID, Watch>>lay(new java.util.HashMap<UUID, Watch>());
+
+    private static com.hmbre.agent.Vault.Cell<Map<UUID, Watch>> WATCHED() {
+        return new com.hmbre.agent.Vault.Cell<>(WATCHED_AT);
+    }
+
     private static final int WATCH_TICKS = 100;
     private static final int RETURNS = 5;
     private static int ticks;
@@ -93,36 +116,47 @@ public final class KillErase {
     /** A body that stood for a boss elsewhere: its death may mean nothing to that boss. */
     private record Behind(ServerLevel level, Class<?> type, Component name, java.util.Set<UUID> ids, UUID by, int due) {}
 
-    private static final java.util.List<Behind> BEHIND = new java.util.ArrayList<>();
+    private static final long BEHIND_AT =
+            com.hmbre.agent.Vault.Cell.<java.util.List<Behind>>lay(new java.util.ArrayList<Behind>());
+
+    private static com.hmbre.agent.Vault.Cell<java.util.List<Behind>> BEHIND() {
+        return new com.hmbre.agent.Vault.Cell<>(BEHIND_AT);
+    }
+
     /** Kinds without one, and until when that is taken for granted: a crowd is not searched one by one. */
-    private static final Map<String, Integer> ALONE = new java.util.HashMap<>();
+    private static final long ALONE_AT =
+            com.hmbre.agent.Vault.Cell.<Map<String, Integer>>lay(new java.util.HashMap<String, Integer>());
+
+    private static com.hmbre.agent.Vault.Cell<Map<String, Integer>> ALONE() {
+        return new com.hmbre.agent.Vault.Cell<>(ALONE_AT);
+    }
 
     private static void noteBoss(ServerLevel level, Entity e, ServerPlayer by) {
         String type = com.hmbre.util.OwnerClasses.plainName(e.getClass());
-        if (ALONE.getOrDefault(type, -1) > ticks) {
+        if (ALONE().get().getOrDefault(type, -1) > ticks) {
             return;
         }
         try {
             java.util.Set<UUID> ids = CoreEraser.coresOf(level, e);
             if (!ids.isEmpty()) {
-                BEHIND.removeIf(b -> b.ids.equals(ids)); // one report for each boss
-                BEHIND.add(new Behind(level, e.getClass(), e.getName(), ids, by == null ? null : by.getUUID(),
+                BEHIND().get().removeIf(b -> b.ids.equals(ids)); // one report for each boss
+                BEHIND().get().add(new Behind(level, e.getClass(), e.getName(), ids, by == null ? null : by.getUUID(),
                         ticks + WATCH_TICKS));
                 return;
             }
         } catch (Throwable ignored) {
             // only the report depends on it
         }
-        ALONE.put(type, ticks + WATCH_TICKS);
+        ALONE().get().put(type, ticks + WATCH_TICKS);
     }
 
     /** Says so when only the body has died. */
     private static void reportBosses() {
-        for (Behind b : new java.util.ArrayList<>(BEHIND)) {
+        for (Behind b : new java.util.ArrayList<>(BEHIND().get())) {
             if (ticks < b.due) {
                 continue;
             }
-            BEHIND.remove(b);
+            BEHIND().get().remove(b);
             try {
                 if (CoreEraser.alive(b.level.getServer(), b.type, b.ids).isEmpty()) {
                     continue;
@@ -137,19 +171,22 @@ public final class KillErase {
 
     /** Returns true when the body is gone already. */
     public static boolean kill(ServerLevel level, Entity target, ServerPlayer by) {
+        if (com.hmbre.verify.GenericSparringMob.spared(target)) {
+            return false;
+        }
         Entity e = target instanceof PartEntity<?> part ? part.getParent() : target;
         if (e == null || e instanceof Player) {
             return false;
         }
-        RECENT.put(e.getUUID(), ticks);
+        RECENT().get().put(e.getUUID(), ticks);
         if (e.isRemoved()) {
             return true;
         }
-        WATCHED.putIfAbsent(e.getUUID(), new Watch(level, e.getClass(), by == null ? null : by.getUUID(), ticks));
+        WATCHED().get().putIfAbsent(e.getUUID(), new Watch(level, e.getClass(), by == null ? null : by.getUUID(), ticks));
         if (e instanceof InvertedNullEntity) {
             return false; // it does not die of anything
         }
-        if (JOBS.containsKey(e)) {
+        if (JOBS().get().containsKey(e)) {
             return false;
         }
         noteBoss(level, e, by);
@@ -157,26 +194,26 @@ public final class KillErase {
         if (e.isRemoved()) {
             return true;
         }
-        JOBS.put(e, new Job(level, by == null ? null : by.getUUID()));
+        JOBS().get().put(e, new Job(level, by == null ? null : by.getUUID()));
         return false;
     }
 
     public static boolean recentlyKilled(UUID id) {
-        return RECENT.containsKey(id);
+        return RECENT().get().containsKey(id);
     }
 
     /** End of every server tick. */
     public static void tick() {
         ticks++;
-        RECENT.values().removeIf(at -> ticks - at > RECENT_TICKS);
+        RECENT().get().values().removeIf(at -> ticks - at > RECENT_TICKS);
         catchReturning();
-        if (!BEHIND.isEmpty()) {
+        if (!BEHIND().get().isEmpty()) {
             reportBosses();
         }
-        if (JOBS.isEmpty()) {
+        if (JOBS().get().isEmpty()) {
             return;
         }
-        for (Map.Entry<Entity, Job> entry : new java.util.ArrayList<>(JOBS.entrySet())) {
+        for (Map.Entry<Entity, Job> entry : new java.util.ArrayList<>(JOBS().get().entrySet())) {
             Entity e = entry.getKey();
             Job job = entry.getValue();
             if (job.asked > 0) {
@@ -187,12 +224,12 @@ public final class KillErase {
                     }
                     continue;
                 }
-                JOBS.remove(e);
+                JOBS().get().remove(e);
                 verdict(e, job, job.level.getEntity(e.getUUID()) != e);
                 continue;
             }
             if (e.isRemoved()) {
-                JOBS.remove(e);
+                JOBS().get().remove(e);
                 continue;
             }
             ServerPlayer by = job.by == null ? null : job.level.getServer().getPlayerList().getPlayer(job.by);
@@ -210,7 +247,7 @@ public final class KillErase {
                 job.asked = 1;
                 continue;
             }
-            JOBS.remove(e);
+            JOBS().get().remove(e);
             verdict(e, job, gone);
         }
     }
@@ -219,35 +256,35 @@ public final class KillErase {
         if (gone) {
             return;
         }
-        WATCHED.remove(e.getUUID());
+        WATCHED().get().remove(e.getUUID());
     }
 
     private static void catchReturning() {
-        if (WATCHED.isEmpty()) {
+        if (WATCHED().get().isEmpty()) {
             return;
         }
-        WATCHED.values().removeIf(w -> ticks - w.since > WATCH_TICKS);
-        for (Map.Entry<UUID, Watch> entry : new java.util.ArrayList<>(WATCHED.entrySet())) {
+        WATCHED().get().values().removeIf(w -> ticks - w.since > WATCH_TICKS);
+        for (Map.Entry<UUID, Watch> entry : new java.util.ArrayList<>(WATCHED().get().entrySet())) {
             Watch w = entry.getValue();
             Entity back = w.level.getEntity(entry.getKey());
-            if (back == null || back.isRemoved() || back.getClass() != w.type || JOBS.containsKey(back)) {
+            if (back == null || back.isRemoved() || back.getClass() != w.type || JOBS().get().containsKey(back)) {
                 continue;
             }
             if (++w.returns > RETURNS) {
-                WATCHED.remove(entry.getKey());
+                WATCHED().get().remove(entry.getKey());
                 continue;
             }
-            JOBS.put(back, new Job(w.level, w.by));
+            JOBS().get().put(back, new Job(w.level, w.by));
         }
     }
 
     public static void clear() {
-        JOBS.clear();
-        DISARMED.clear();
-        BEHIND.clear();
-        ALONE.clear();
-        WATCHED.clear();
-        RECENT.clear();
+        JOBS().get().clear();
+        DISARMED().get().clear();
+        BEHIND().get().clear();
+        ALONE().get().clear();
+        WATCHED().get().clear();
+        RECENT().get().clear();
     }
 
     /** The wielder while a body is being killed: some hand every damage back to who dealt it. */
@@ -307,10 +344,10 @@ public final class KillErase {
         // 3. somebody cancelled the death. Once: its mark may not stick, and it drops loot
         if (!e.dead && !e.isRemoved()) {
             if (turn == 1 && com.hmbre.kill.KillEngine.strip(e)) {
-                DISARMED.add(e); // what it wore may be what keeps it alive: that needs a tick to wear off
+                DISARMED().get().add(e); // what it wore may be what keeps it alive: that needs a tick to wear off
                 return;
             }
-            if (turn == 1 || turn == UNARMED_TRY && DISARMED.remove(e)) {
+            if (turn == 1 || turn == UNARMED_TRY && DISARMED().get().remove(e)) {
                 dieUnasked(level, e, source, by);
             }
         }

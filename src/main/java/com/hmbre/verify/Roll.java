@@ -1,45 +1,65 @@
 package com.hmbre.verify;
 
+import com.hmbre.agent.Vault;
+
 import java.util.Iterator;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
-import java.util.concurrent.atomic.AtomicReference;
 
 /**
- * A set of bodies that does not say so: neither a collection nor a map. Whoever wants all of a kind
- * gone looks through the static collections of its class and strikes at everything alive in them,
- * and so finds the next body before it has had its first tick. The search goes on through the fields
- * of our own objects, but not into those of the JDK: hence the reference in between.
+ * A set of bodies that does not say so: neither a collection nor a map, and there is no way from here
+ * to its content. Whoever wants all of a kind gone looks through the static fields of all classes and
+ * everything that hangs on them, and strikes at what is alive there; this one only knows the number
+ * of its drawer in the {@link Vault}, and even the number is all that a class keeps of it. The drawer
+ * is never given back.
  */
 public final class Roll<T> implements Iterable<T> {
-    private final AtomicReference<Set<T>> held = new AtomicReference<>(ConcurrentHashMap.newKeySet());
+    private final long drawer;
+
+    /** Never kept: see {@link Vault.Count}. */
+    public Roll(long drawer) {
+        this.drawer = drawer;
+    }
+
+    public static long lay() {
+        return Vault.put(ConcurrentHashMap.newKeySet());
+    }
+
+    private Set<T> held() {
+        Set<T> held = Vault.get(this.drawer);
+        if (held == null) {
+            held = ConcurrentHashMap.newKeySet();
+            Vault.set(this.drawer, held);
+        }
+        return held;
+    }
 
     public boolean add(T one) {
-        return this.held.get().add(one);
+        return held().add(one);
     }
 
     public boolean remove(T one) {
-        return this.held.get().remove(one);
+        return held().remove(one);
     }
 
     public boolean contains(T one) {
-        return this.held.get().contains(one);
+        return held().contains(one);
     }
 
     public int size() {
-        return this.held.get().size();
+        return held().size();
     }
 
     public void clear() {
-        this.held.get().clear();
+        held().clear();
     }
 
     @Override
     public Iterator<T> iterator() {
-        return this.held.get().iterator();
+        return held().iterator();
     }
 
     Set<T> view() {
-        return this.held.get();
+        return held();
     }
 }

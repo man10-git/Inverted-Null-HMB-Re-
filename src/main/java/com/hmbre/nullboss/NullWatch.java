@@ -1,5 +1,6 @@
 package com.hmbre.nullboss;
 
+import com.hmbre.event.EventAnchor;
 import com.hmbre.verify.GenericSparringMob;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
@@ -33,7 +34,8 @@ public final class NullWatch {
     private static volatile boolean asked;
     private static int restored;
 
-    private static final Runnable LIST = NullWatch::fromList;
+    private static final Runnable LIST = com.hmbre.guise.Guise.plain(Runnable.class,
+            () -> EventAnchor.steadily("the watch", NullWatch::fromList));
 
     private NullWatch() {}
 
@@ -62,6 +64,9 @@ public final class NullWatch {
     /** The ledger's pass over a level begins. */
     public static void fromLedger(ServerLevel level) {
         MinecraftServer s = level.getServer();
+        if (server == null && s.isRunning()) {
+            start(s); // forgotten: this event does not come after the server has stopped
+        }
         ledgerSeen = s.getTickCount();
         signs++;
         look(s);
@@ -84,6 +89,9 @@ public final class NullWatch {
         if (s.getTickCount() - ledgerSeen >= 1) {
             pass(s); // the event that should have come before this did not
         }
+        for (ServerLevel level : GenericSparringMob.leftOutLevels(s)) {
+            pass(level); // struck from the server's list, with the Null in it
+        }
         if (s.getTickCount() % 200 == 0) {
             InvertedNullEntity.prunePulses();
         }
@@ -103,7 +111,8 @@ public final class NullWatch {
             return;
         }
         asked = true;
-        s.execute(() -> { // between two ticks: nothing is being walked over then
+        // the server is given a task of the Java library: ours would be told by its class and dropped
+        s.execute(new java.util.concurrent.FutureTask<>(() -> EventAnchor.steadily("the watch", () -> { // between two ticks: nothing is being walked over then
             asked = false;
             int now = s.getTickCount();
             if (now - listSeen > PATIENCE) {
@@ -112,10 +121,16 @@ public final class NullWatch {
                 restored++;
             }
             if (now - ledgerSeen > PATIENCE) {
-                com.hmbre.event.EventAnchor.verify();
+                EventAnchor.verify();
                 pass(s);
             }
-        });
+        }), null));
+    }
+
+    private static void pass(ServerLevel level) {
+        GenericSparringMob.tickOwn(level);
+        GenericSparringMob.tickLedgerMovement(level);
+        GenericSparringMob.reassert(level);
     }
 
     private static void pass(MinecraftServer s) {
@@ -123,9 +138,7 @@ public final class NullWatch {
             restored++;
         }
         for (ServerLevel level : s.getAllLevels()) {
-            GenericSparringMob.tickOwn(level);
-            GenericSparringMob.tickLedgerMovement(level);
-            GenericSparringMob.reassert(level);
+            pass(level);
         }
         InvertedNullEntity.sweepBars();
         ledgerSeen = s.getTickCount();

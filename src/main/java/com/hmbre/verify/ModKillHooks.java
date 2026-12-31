@@ -24,8 +24,12 @@ public final class ModKillHooks {
 
     private record Found(long at, List<Method> methods) {}
 
-    private static final java.util.Map<Class<?>, Found> FOUND =
-            java.util.Collections.synchronizedMap(new java.util.WeakHashMap<>());
+    private static final long FOUND_AT =
+            com.hmbre.agent.Vault.Cell.<java.util.Map<Class<?>, Found>>lay(java.util.Collections.synchronizedMap(new java.util.WeakHashMap<>()));
+
+    private static com.hmbre.agent.Vault.Cell<java.util.Map<Class<?>, Found>> FOUND() {
+        return new com.hmbre.agent.Vault.Cell<>(FOUND_AT);
+    }
 
     /** Still counted among the entities of the level, by whatever answers for them. */
     private static boolean stillThere(ServerLevel level, Entity entity) {
@@ -42,6 +46,9 @@ public final class ModKillHooks {
 
     /** @return how many of them were asked */
     public static int invoke(ServerLevel level, Entity entity) {
+        if (com.hmbre.verify.GenericSparringMob.spared(entity)) {
+            return 0;
+        }
         if (level == null || entity == null || !stillThere(level, entity)) {
             return 0;
         }
@@ -64,7 +71,7 @@ public final class ModKillHooks {
     private static List<Method> methods(Entity entity) {
         Class<?> body = entity.getClass();
         long now = System.nanoTime();
-        Found known = FOUND.get(body);
+        Found known = FOUND().get().get(body);
         if (known != null && now - known.at < 30_000_000_000L) {
             return known.methods;
         }
@@ -90,7 +97,7 @@ public final class ModKillHooks {
                 // names a class that is not there
             }
         }
-        FOUND.put(body, new Found(now, found));
+        FOUND().get().put(body, new Found(now, found));
         return found;
     }
 

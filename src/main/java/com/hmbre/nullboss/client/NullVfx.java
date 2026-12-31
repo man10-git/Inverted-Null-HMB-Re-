@@ -145,21 +145,26 @@ public final class NullVfx {
         }
     }
 
-    private static final Map<Integer, Rift> RIFTS = new HashMap<>();
+    private static final long RIFTS_AT =
+            com.hmbre.agent.Vault.Cell.<Map<Integer, Rift>>lay(new HashMap<Integer, Rift>());
+
+    private static com.hmbre.agent.Vault.Cell<Map<Integer, Rift>> RIFTS() {
+        return new com.hmbre.agent.Vault.Cell<>(RIFTS_AT);
+    }
 
     static Rift rift(InvertedNullEntity e) {
-        Rift r = RIFTS.get(e.getId());
+        Rift r = RIFTS().get().get(e.getId());
         BlockPos o = e.getOrigin();
         if (r == null || r.y != o.getY() || Math.abs(r.center.x - (o.getX() + 0.5)) > 0.01) {
             long seed = o.asLong() * 6364136223846793005L + e.getUUID().getLeastSignificantBits();
             r = new Rift((ClientLevel) e.level(), o, e.yBodyRot, seed);
-            RIFTS.put(e.getId(), r);
+            RIFTS().get().put(e.getId(), r);
         }
         return r;
     }
 
     static void pruneRifts(java.util.Set<Integer> alive) {
-        RIFTS.keySet().removeIf(id -> !alive.contains(id));
+        RIFTS().get().keySet().removeIf(id -> !alive.contains(id));
     }
 
     private static float smooth(float a, float b, float x) {
@@ -433,7 +438,7 @@ public final class NullVfx {
     }
 
     private static void renderEyes(InvertedNullEntity e, float partial, float[] acc) {
-        InvertedNullRenderer.Frame f = InvertedNullRenderer.FRAMES.get(e.getId());
+        InvertedNullRenderer.Frame f = InvertedNullRenderer.FRAMES().get().get(e.getId());
         if (f == null || f.frame != InvertedNullRenderer.frameIndex) {
             return;
         }
@@ -1177,7 +1182,12 @@ public final class NullVfx {
     // DATA RAIN
     // =====================================================================================
 
-    private static final List<float[]> STRIKES = new ArrayList<>();
+    private static final long STRIKES_AT =
+            com.hmbre.agent.Vault.Cell.<List<float[]>>lay(new ArrayList<float[]>());
+
+    private static com.hmbre.agent.Vault.Cell<List<float[]>> STRIKES() {
+        return new com.hmbre.agent.Vault.Cell<>(STRIKES_AT);
+    }
 
     /** Server-decided rain strike positions. {entityId, x, y, z, landGameTime}. */
     public static void receive(NullFxPacket p) {
@@ -1185,15 +1195,15 @@ public final class NullVfx {
         if (mc.level == null || p.type != NullFxPacket.RAIN_STRIKE) {
             return;
         }
-        STRIKES.add(new float[]{p.entityId, p.x, p.y, p.z, mc.level.getGameTime() + p.delay});
-        while (STRIKES.size() > 40) {
-            STRIKES.remove(0);
+        STRIKES().get().add(new float[]{p.entityId, p.x, p.y, p.z, mc.level.getGameTime() + p.delay});
+        while (STRIKES().get().size() > 40) {
+            STRIKES().get().remove(0);
         }
     }
 
     private static void tickStrikes(InvertedNullEntity e, float[] acc, Random r) {
         long now = e.level().getGameTime();
-        for (float[] st : STRIKES) {
+        for (float[] st : STRIKES().get()) {
             if ((int) st[0] != e.getId()) {
                 continue;
             }
@@ -1210,13 +1220,13 @@ public final class NullVfx {
                 }
             }
         }
-        STRIKES.removeIf(st -> now > (long) st[4] + 12);
+        STRIKES().get().removeIf(st -> now > (long) st[4] + 12);
     }
 
     private static void renderStrikes(InvertedNullEntity e, float partial, float[] acc, float[] acc2, float time) {
         float now = e.level().getGameTime() + partial;
         int col = NullDraw.rgb(acc[0], acc[1], acc[2]);
-        for (float[] st : STRIKES) {
+        for (float[] st : STRIKES().get()) {
             if ((int) st[0] != e.getId()) {
                 continue;
             }

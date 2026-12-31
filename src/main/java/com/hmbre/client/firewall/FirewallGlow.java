@@ -43,14 +43,27 @@ final class FirewallGlow {
         Vec3 feet;
     }
 
-    private static final List<Entry> ENTRIES = new ArrayList<>();
-    private static final Map<UUID, Integer> LAST_TICK = new HashMap<>();
+    private static final long ENTRIES_AT =
+            com.hmbre.agent.Vault.Cell.<List<Entry>>lay(new ArrayList<Entry>());
+
+    private static com.hmbre.agent.Vault.Cell<List<Entry>> ENTRIES() {
+        return new com.hmbre.agent.Vault.Cell<>(ENTRIES_AT);
+    }
+
+    private static final long LAST_TICK_AT =
+            com.hmbre.agent.Vault.Cell.<Map<UUID, Integer>>lay(new HashMap<UUID, Integer>());
+
+    private static com.hmbre.agent.Vault.Cell<Map<UUID, Integer>> LAST_TICK() {
+        return new com.hmbre.agent.Vault.Cell<>(LAST_TICK_AT);
+    }
+
+    @com.hmbre.agent.Firm
     private static Matrix4f invView = new Matrix4f();
 
     static final NullFx.Emitter EMITTER = new NullFx.Emitter() {
         @Override
         public boolean active() {
-            return !ENTRIES.isEmpty();
+            return !ENTRIES().get().isEmpty();
         }
 
         @Override
@@ -59,7 +72,7 @@ final class FirewallGlow {
                 return; // performance mode: no emission replay of the model
             }
             MultiBufferSource glow = FirewallRenderTypes.glowSource(buffers);
-            for (Entry e : ENTRIES) {
+            for (Entry e : ENTRIES().get()) {
                 e.model.update(e.id, e.effect, e.time);
                 PoseStack ps = new PoseStack();
                 ps.last().pose().set(e.pose);
@@ -71,12 +84,12 @@ final class FirewallGlow {
         @Override
         public void drawVfx(Vec3 cam, float partial, boolean glow) {
             invView = new Matrix4f(NullFx.view()).invert();
-            for (Entry e : ENTRIES) {
+            for (Entry e : ENTRIES().get()) {
                 e.model.update(e.id, e.effect, e.time);
                 renderEntry(e, glow);
             }
             if (glow) {
-                ENTRIES.clear();
+                ENTRIES().get().clear();
             }
         }
     };
@@ -92,8 +105,8 @@ final class FirewallGlow {
         if (FirewallClientEffects.hidden(player.getUUID())) {
             return; // the figure in the inventory
         }
-        if (ENTRIES.size() > 32) {
-            ENTRIES.clear();
+        if (ENTRIES().get().size() > 32) {
+            ENTRIES().get().clear();
         }
         Entry e = new Entry();
         e.id = player.getUUID();
@@ -104,7 +117,7 @@ final class FirewallGlow {
         e.time = time;
         float partial = time - (float) Math.floor(time);
         e.feet = player.getPosition(partial);
-        ENTRIES.add(e);
+        ENTRIES().get().add(e);
     }
 
     // ---------------------------------------------------------------------------------------
@@ -133,16 +146,16 @@ final class FirewallGlow {
         float breathe = 0.5F + 0.5F * (float) Math.sin(e.time * 0.12F);
         if (!com.hmbre.config.HmbClientConfig.performance()) hexRing(e.feet.add(0, 0.03, 0), 0.9 + 0.05 * breathe, 0.025F, GREEN, 0.18F + 0.1F * breathe, e.time * 0.02F);
         if (fx == null) {
-            LAST_TICK.remove(e.id);
+            LAST_TICK().get().remove(e.id);
             return;
         }
         float t = fx.elapsed(e.time);
         int tick = (int) t;
-        Integer last = LAST_TICK.get(e.id);
+        Integer last = LAST_TICK().get().get(e.id);
         boolean fresh = !glow && (last == null || last != tick);
         int prev = last == null ? -1 : last;
         if (!glow) {
-            LAST_TICK.put(e.id, tick);
+            LAST_TICK().get().put(e.id, tick);
         }
         if (fx.type == FirewallVisualPacket.Type.STRONGATTACK) {
             renderStrong(e, fx, t, cam, fresh, prev, tick);

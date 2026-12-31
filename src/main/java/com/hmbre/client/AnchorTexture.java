@@ -2,32 +2,33 @@ package com.hmbre.client;
 
 import com.hmbre.HmbRe;
 import com.hmbre.event.EventAnchor;
+import com.hmbre.guise.BlankTexture;
+import com.hmbre.guise.Guise;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.renderer.texture.AbstractTexture;
-import net.minecraft.client.renderer.texture.Tickable;
 import net.minecraft.resources.ResourceLocation;
-import net.minecraft.server.packs.resources.ResourceManager;
 
 /**
  * Not a picture: the texture manager ticks it once per client tick without the event bus, which is
  * all {@link EventAnchor} needs on this side.
  */
-final class AnchorTexture extends AbstractTexture implements Tickable {
+final class AnchorTexture {
 
-    private int ticks;
+    private static int ticks;
+
+    private AnchorTexture() {}
 
     static void install() {
-        Minecraft.getInstance().getTextureManager().register(
-                new ResourceLocation(HmbRe.MODID, "event_anchor"), new AnchorTexture());
+        try {
+            Minecraft.getInstance().getTextureManager().register(new ResourceLocation(HmbRe.MODID, "event_anchor"),
+                    (AbstractTexture) Guise.maker(BlankTexture.class, AbstractTexture.class, "BlankTexture", Runnable.class)
+                            .invoke((Runnable) AnchorTexture::tick));
+        } catch (Throwable t) {
+        }
     }
 
-    @Override
-    public void load(ResourceManager manager) {
-    }
-
-    @Override
-    public void tick() {
-        if (++this.ticks % 10 == 0) {
+    private static void tick() {
+        if (++ticks % 10 == 0) {
             EventAnchor.verify();
         }
     }

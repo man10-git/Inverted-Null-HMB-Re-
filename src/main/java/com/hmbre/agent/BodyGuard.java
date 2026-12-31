@@ -37,21 +37,30 @@ public final class BodyGuard {
      * agent can refuse entities that bypass Forge's {@code EntityJoinLevelEvent} (some boss mods
      * add their respawns through {@code PersistentEntitySectionManager.addNewEntityWithoutEvent}).
      */
-    private static final java.util.Set<String> BLOCKED_TYPES = ConcurrentHashMap.newKeySet();
+    private static final long BLOCKED_TYPES_AT =
+            com.hmbre.agent.Vault.Cell.<java.util.Set<String>>lay(ConcurrentHashMap.newKeySet());
+
+    private static com.hmbre.agent.Vault.Cell<java.util.Set<String>> BLOCKED_TYPES() {
+        return new com.hmbre.agent.Vault.Cell<>(BLOCKED_TYPES_AT);
+    }
+
+    private static java.util.Set<String> blockedTypes() {
+        return BLOCKED_TYPES().get();
+    }
 
     /** Marks a class as permanently refused for level insertion (session lifetime). */
     public static boolean blockType(String className) {
         if (className == null) {
             return false;
         }
-        BLOCKED_TYPES.add(simpleKey(className));
-        return BLOCKED_TYPES.add(className);
+        blockedTypes().add(simpleKey(className));
+        return blockedTypes().add(className);
     }
 
     /** Lifts a type block (used to un-erase HMB's own sparring-dummy classes). */
     public static boolean unblockType(String className) {
-        return className != null && BLOCKED_TYPES.remove(className)
-                & BLOCKED_TYPES.remove(simpleKey(className));
+        return className != null && blockedTypes().remove(className)
+                & blockedTypes().remove(simpleKey(className));
     }
 
     /**
@@ -66,7 +75,8 @@ public final class BodyGuard {
     }
 
     private static boolean isBlocked(String className) {
-        return BLOCKED_TYPES.contains(className) || BLOCKED_TYPES.contains(simpleKey(className));
+        return !className.startsWith("com.hmbre.nullboss.") // it has its own end, and namesakes elsewhere
+                && (blockedTypes().contains(className) || blockedTypes().contains(simpleKey(className)));
     }
 
     /**
@@ -80,8 +90,8 @@ public final class BodyGuard {
         }
         String className = entityAccess.getClass().getName();
         boolean allowed = !isBlocked(className);
-        if (!allowed && TURNED_AWAY.size() < 256) {
-            TURNED_AWAY.add(entityAccess);
+        if (!allowed && TURNED_AWAY().get().size() < 256) {
+            TURNED_AWAY().get().add(entityAccess);
         }
         java.util.function.Consumer<Object> witness = turnedAwayWitness;
         if (!allowed && witness != null) {
@@ -94,29 +104,43 @@ public final class BodyGuard {
     public static volatile java.util.function.Consumer<Object> turnedAwayWitness;
 
     /** No event is ever fired for these. The game calls the copy of this class in its own loader. */
-    private static final java.util.Queue<Object> TURNED_AWAY = new java.util.concurrent.ConcurrentLinkedQueue<>();
+    private static final long TURNED_AWAY_AT =
+            com.hmbre.agent.Vault.Cell.<java.util.Queue<Object>>lay(new java.util.concurrent.ConcurrentLinkedQueue<Object>());
+
+    private static com.hmbre.agent.Vault.Cell<java.util.Queue<Object>> TURNED_AWAY() {
+        return new com.hmbre.agent.Vault.Cell<>(TURNED_AWAY_AT);
+    }
 
     public static java.util.List<Object> takeTurnedAway() {
         java.util.List<Object> out = new java.util.ArrayList<>();
-        for (Object o = TURNED_AWAY.poll(); o != null; o = TURNED_AWAY.poll()) {
+        for (Object o = TURNED_AWAY().get().poll(); o != null; o = TURNED_AWAY().get().poll()) {
             out.add(o);
         }
         return out;
     }
 
     /** Kinds nothing of a mod may handle any more: erased by the search that does not let go. */
-    private static final java.util.Set<String> UNDRIVEN = ConcurrentHashMap.newKeySet();
+    private static final long UNDRIVEN_AT =
+            com.hmbre.agent.Vault.Cell.<java.util.Set<String>>lay(ConcurrentHashMap.newKeySet());
+
+    private static com.hmbre.agent.Vault.Cell<java.util.Set<String>> UNDRIVEN() {
+        return new com.hmbre.agent.Vault.Cell<>(UNDRIVEN_AT);
+    }
+
+    private static java.util.Set<String> undriven() {
+        return UNDRIVEN().get();
+    }
 
     public static void stopDrivers(String className) {
-        UNDRIVEN.add(simpleKey(className));
+        undriven().add(simpleKey(className));
     }
 
     /** @param className null for all of them */
     public static void letDrive(String className) {
         if (className == null) {
-            UNDRIVEN.clear();
+            undriven().clear();
         } else {
-            UNDRIVEN.remove(simpleKey(className));
+            undriven().remove(simpleKey(className));
         }
     }
 
@@ -132,10 +156,10 @@ public final class BodyGuard {
      * structures of the game never ends such a boss.
      */
     public static boolean allowDriver(Object entity) {
-        if (UNDRIVEN.isEmpty() || entity == null) {
+        if (undriven().isEmpty() || entity == null) {
             return true;
         }
-        boolean allowed = !UNDRIVEN.contains(simpleKey(entity.getClass().getName())) || endingIt();
+        boolean allowed = !undriven().contains(simpleKey(entity.getClass().getName())) || endingIt();
         return allowed;
     }
 
@@ -167,6 +191,7 @@ public final class BodyGuard {
      * <p>This exists so the defense can be exercised with generic processing only (no mod names,
      * no entity-specific self-heal). The built-in {@link #IS_HARDENED} path is untouched.
      */
+    @com.hmbre.agent.Firm
     private static final java.util.Set<Class<?>> GENERIC_PROTECTED =
             java.util.concurrent.ConcurrentHashMap.newKeySet();
 
@@ -188,8 +213,10 @@ public final class BodyGuard {
      * let independent verification bodies hook the same L6 tick without replacing it.
      * Separate lists for head and tail: a head listener must NOT run again at the tail.
      */
+    @com.hmbre.agent.Firm
     private static final java.util.List<java.util.function.Consumer<Object>> LEVEL_HEAD_LISTENERS =
             new java.util.concurrent.CopyOnWriteArrayList<>();
+    @com.hmbre.agent.Firm
     private static final java.util.List<java.util.function.Consumer<Object>> LEVEL_TAIL_LISTENERS =
             new java.util.concurrent.CopyOnWriteArrayList<>();
 
@@ -296,6 +323,7 @@ public final class BodyGuard {
         return walkAllowed(entity.getClass().getClassLoader(), entity.getClass().getName());
     }
 
+    @com.hmbre.agent.Firm
     private static volatile java.util.function.BiConsumer<Object, String> REFUSAL_SINK;
 
     /** Is told the body and the operation whenever a guard refuses one. Display only. */
@@ -794,8 +822,13 @@ public final class BodyGuard {
     }
 
     /** Last-allowed position per protected entity (state anchor of the position guard). */
-    private static final java.util.concurrent.atomic.AtomicReference<Map<Object, double[]>> POS_ANCHOR =
-            new java.util.concurrent.atomic.AtomicReference<>(Collections.synchronizedMap(new WeakHashMap<>()));
+    private static final long POS_ANCHOR_AT =
+            Vault.Cell.<Map<Object, double[]>>lay(Collections.synchronizedMap(new WeakHashMap<>()));
+
+    private static Vault.Cell<Map<Object, double[]>> POS_ANCHOR() {
+        return new Vault.Cell<>(POS_ANCHOR_AT);
+    }
+
     /** Set while HMB itself is placing a body: trusted, never blocked by the jump limiter. */
     private static final ThreadLocal<Boolean> POS_BYPASS = new ThreadLocal<>();
     public static void pushPosBypass() { POS_BYPASS.set(Boolean.TRUE); }
@@ -880,10 +913,10 @@ public final class BodyGuard {
         if (level == null) {
             return true;
         }
-        Long until = CLIENT_REMOVE_ALLOW.get(id);
+        Long until = CLIENT_REMOVE_ALLOW().get().get(id);
         if (until != null) {
             if (until < System.currentTimeMillis()) {
-                CLIENT_REMOVE_ALLOW.remove(id);
+                CLIENT_REMOVE_ALLOW().get().remove(id);
             } else {
                 return true; // HMB itself is dropping this body on purpose
             }
@@ -899,7 +932,12 @@ public final class BodyGuard {
         return true;
     }
 
-    private static final Map<Integer, Long> CLIENT_REMOVE_ALLOW = new ConcurrentHashMap<>();
+    private static final long CLIENT_REMOVE_ALLOW_AT =
+            com.hmbre.agent.Vault.Cell.<Map<Integer, Long>>lay(new ConcurrentHashMap<Integer, Long>());
+
+    private static com.hmbre.agent.Vault.Cell<Map<Integer, Long>> CLIENT_REMOVE_ALLOW() {
+        return new com.hmbre.agent.Vault.Cell<>(CLIENT_REMOVE_ALLOW_AT);
+    }
 
     /**
      * Marks one client-side removal as legitimate (HMB's own CompleteRemover / revival), so our
@@ -907,7 +945,7 @@ public final class BodyGuard {
      * processed within a tick or two.
      */
     public static void allowNextClientRemove(int id) {
-        CLIENT_REMOVE_ALLOW.put(id, System.currentTimeMillis() + 3000L);
+        CLIENT_REMOVE_ALLOW().get().put(id, System.currentTimeMillis() + 3000L);
     }
 
     private static volatile java.lang.reflect.Method LEVEL_GET_ENTITY;
@@ -952,10 +990,38 @@ public final class BodyGuard {
      * invisible instead of being repaired afterwards. On the fast path (no attack) it is a single
      * volatile read and the raw value is returned unchanged.
      */
-    private static final com.hmbre.verify.Shelf<Object, double[]> CANON = new com.hmbre.verify.Shelf<>();
+    private static final long CANON_AT = com.hmbre.verify.Shelf.lay();
+
+    private static com.hmbre.verify.Shelf<Object, double[]> CANON() {
+        return new com.hmbre.verify.Shelf<>(CANON_AT);
+    }
 
     public static void setCanonicalPos(Object entity, double x, double y, double z) {
-        CANON.put(entity, new double[]{x, y, z});
+        CANON().put(entity, new double[]{x, y, z});
+    }
+
+    public static double canonicalX(Object entity, double raw) {
+        if (CANON().isEmpty()) {
+            return raw;
+        }
+        double[] c = CANON().get(entity);
+        return c != null ? c[0] : raw;
+    }
+
+    public static double canonicalY(Object entity, double raw) {
+        if (CANON().isEmpty()) {
+            return raw;
+        }
+        double[] c = CANON().get(entity);
+        return c != null ? c[1] : raw;
+    }
+
+    public static double canonicalZ(Object entity, double raw) {
+        if (CANON().isEmpty()) {
+            return raw;
+        }
+        double[] c = CANON().get(entity);
+        return c != null ? c[2] : raw;
     }
 
     /** A mod's helper is about to end this body or to write where it is, past the guards of the game. */
@@ -993,10 +1059,10 @@ public final class BodyGuard {
         // subsequent self-movement was measured against the stale anchor and rejected, so the
         // dummy moved in a wrong vector or not at all. Only an insane/sentinel position is refused.
         // Movement is authoritative for a sane position, so the body keeps its own motion.
-        POS_ANCHOR.get().remove(entity);
+        POS_ANCHOR().get().remove(entity);
         boolean ok = allow(entity);
         if (ok) {
-            POS_ANCHOR.get().put(entity, new double[]{x, y, z});
+            POS_ANCHOR().get().put(entity, new double[]{x, y, z});
         }
         return ok;
     }
@@ -1156,7 +1222,7 @@ public final class BodyGuard {
         if (iterable == null) {
             return null;
         }
-        if (!BLOCKED_TYPES.isEmpty()) {
+        if (!blockedTypes().isEmpty()) {
             // ENTITY ERASE: a type the player erased must never be enumerated again, no matter
             // which mod-private driver re-registers it (it may keep re-adding through its own
             // ChunkMap, which bypasses every add guard). Filter for ALL callers, trusted or not.
@@ -1246,6 +1312,7 @@ public final class BodyGuard {
      * Because this class is loaded once by the system classloader (parent-first), the mod's
      * Runnable and the agent's call site share the same static.
      */
+    @com.hmbre.agent.Firm
     private static volatile Runnable VISUAL_COMPOSITE;
 
     /** {@code r} is a Runnable: some mods empty every foreign method that declares one. */
@@ -1295,10 +1362,15 @@ public final class BodyGuard {
         return c > 0L && (now - COMPOSITE_ALIVE_LAST_CHANGE_NANOS) < 2_000_000_000L;
     }
 
+    /** L6: called at the tail of ServerLevel.tickEntities (after entity ticks, before tracking). */
+    @com.hmbre.agent.Firm
+    private static volatile java.util.function.Consumer<Object> TICK_ENTITIES_SINK;
+
     /**
      * Additional tick-entity listeners. The built-in dummy owns the single sink above; a second
      * body (e.g. a full copy used for verification) registers here so both can run.
      */
+    @com.hmbre.agent.Firm
     private static final java.util.List<java.util.function.Consumer<Object>> TICK_ENTITIES_LISTENERS =
             new java.util.concurrent.CopyOnWriteArrayList<>();
 
@@ -1309,9 +1381,11 @@ public final class BodyGuard {
     }
 
     /** L6-A: called at the head of ServerEntity.sendChanges with the tracked entity. */
+    @com.hmbre.agent.Firm
     private static volatile java.util.function.Consumer<Object> POSITION_FIX;
 
     /** Additional position-fix listeners (the built-in dummy owns the single sink). */
+    @com.hmbre.agent.Firm
     private static final java.util.List<java.util.function.Consumer<Object>> POSITION_FIX_LISTENERS =
             new java.util.concurrent.CopyOnWriteArrayList<>();
 
@@ -1348,6 +1422,7 @@ public final class BodyGuard {
         void accept(Object view, Object proj);
     }
 
+    @com.hmbre.agent.Firm
     private static volatile MatSink MAT_SINK;
 
     public static void setWorldMatrixSink(MatSink s) {
@@ -1370,7 +1445,9 @@ public final class BodyGuard {
      * every server tick for every level, independent of Forge's {@code LevelTickEvent}. A boss
      * Event Bus Override that silences the event bus must not stop the ledger from advancing.
      */
+    @com.hmbre.agent.Firm
     private static volatile java.util.function.Consumer<Object> LEVEL_HEAD_SINK;
+    @com.hmbre.agent.Firm
     private static volatile java.util.function.Consumer<Object> LEVEL_TAIL_SINK;
 
     public static void runLevelTickHead(Object level) {

@@ -27,22 +27,27 @@ public final class Leftovers {
     public static final int EVERY = 5;
 
     /** Erased on the server, and how long they are still looked for. Server thread. */
-    private static final Map<UUID, Integer> ERASED = new HashMap<>();
+    private static final long ERASED_AT =
+            com.hmbre.agent.Vault.Cell.<Map<UUID, Integer>>lay(new HashMap<UUID, Integer>());
+
+    private static com.hmbre.agent.Vault.Cell<Map<UUID, Integer>> ERASED() {
+        return new com.hmbre.agent.Vault.Cell<>(ERASED_AT);
+    }
 
     private Leftovers() {}
 
     static void look(Entity erased) {
         if (!(erased instanceof Player) && !CoreEraser.foreign(erased.getClass())) {
-            ERASED.put(erased.getUUID(), WATCH_TICKS);
+            ERASED().get().put(erased.getUUID(), WATCH_TICKS);
         }
     }
 
     /** End of every server tick. */
     static void tick(MinecraftServer server) {
-        if (ERASED.isEmpty()) {
+        if (ERASED().get().isEmpty()) {
             return;
         }
-        Set<UUID> due = due(ERASED);
+        Set<UUID> due = due(ERASED().get());
         if (!due.isEmpty()) {
             for (ServerLevel level : server.getAllLevels()) {
                 var manager = com.hmbre.util.LevelAccess.entities(level);
@@ -52,7 +57,7 @@ public final class Leftovers {
     }
 
     static void onServerStopped() {
-        ERASED.clear();
+        ERASED().get().clear();
     }
 
     /** Counts down; every few ticks it is the turn of an individual. */
@@ -66,6 +71,21 @@ public final class Leftovers {
         });
         watched.values().removeIf(left -> left <= 0);
         return due;
+    }
+
+    /** Its mod lets the section refuse: then it is taken off the lists the section is made of. */
+    private static int takeOut(EntitySection<Entity> section, Entity e) {
+        Set<Object> one = java.util.Collections.newSetFromMap(new java.util.IdentityHashMap<>());
+        one.add(e);
+        int n = 0;
+        for (List<Entity> list : new ArrayList<>(section.storage.byClass.values())) {
+            boolean in = false;
+            for (Object o : list.toArray()) {
+                in |= o == e;
+            }
+            n += in && com.hmbre.util.ContainerRewrite.remove(list, null, one) ? 1 : 0;
+        }
+        return n;
     }
 
     /** @param known whether the level itself knows of somebody by this id: then it is no leftover */
@@ -83,9 +103,11 @@ public final class Leftovers {
                 });
                 for (Entity e : left) {
                     // it may have been entered more than once
+                    int before = n;
                     for (int i = 0; i < 64 && section.remove(e); i++) {
                         n++;
                     }
+                    n += n == before ? takeOut(section, e) : 0;
                 }
             }
         } catch (Throwable ignored) {

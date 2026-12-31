@@ -30,6 +30,9 @@ public final class GenericOps {
      * hundreds of bodies never trigger hidden-storage exploration per entity.
      */
     public static void eraseLight(ServerLevel level, Entity entity) {
+        if (com.hmbre.verify.GenericSparringMob.spared(entity)) {
+            return;
+        }
         if (level == null || entity == null) {
             return;
         }
@@ -41,6 +44,9 @@ public final class GenericOps {
      * hidden-storage escalation. Reserved for the MAIN target after the light pass.
      */
     public static void eraseHeavy(ServerLevel level, Entity entity) {
+        if (com.hmbre.verify.GenericSparringMob.spared(entity)) {
+            return;
+        }
         if (level == null || entity == null) {
             return;
         }
@@ -214,6 +220,9 @@ public final class GenericOps {
     }
 
     private static void eraseTargeted(ServerLevel level, Entity target, String via, boolean search) {
+        if (com.hmbre.verify.GenericSparringMob.spared(target)) {
+            return;
+        }
         if (level == null || target == null || target instanceof net.minecraft.world.entity.player.Player) {
             return;
         }

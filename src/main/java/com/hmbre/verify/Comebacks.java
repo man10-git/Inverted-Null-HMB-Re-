@@ -48,12 +48,17 @@ final class Comebacks {
     }
 
     /** Server thread only. */
-    private static final Map<String, Kind> KINDS = new HashMap<>();
+    private static final long KINDS_AT =
+            com.hmbre.agent.Vault.Cell.<Map<String, Kind>>lay(new HashMap<String, Kind>());
+
+    private static com.hmbre.agent.Vault.Cell<Map<String, Kind>> KINDS() {
+        return new com.hmbre.agent.Vault.Cell<>(KINDS_AT);
+    }
 
     private Comebacks() {}
 
     static void erased(Entity body) {
-        Kind kind = KINDS.computeIfAbsent(OwnerClasses.plainName(body.getClass()), k -> new Kind());
+        Kind kind = KINDS().get().computeIfAbsent(OwnerClasses.plainName(body.getClass()), k -> new Kind());
         if (kind.gone.put(body.getUUID(), new WeakReference<>(body)) == null && kind.gone.size() > MOST) {
             kind.gone.remove(kind.gone.keySet().iterator().next());
         }
@@ -61,12 +66,12 @@ final class Comebacks {
 
     /** Whether one of this kind was erased together with what its mod keeps of it. */
     static boolean follows(Entity body) {
-        return KINDS.containsKey(OwnerClasses.plainName(body.getClass()));
+        return KINDS().get().containsKey(OwnerClasses.plainName(body.getClass()));
     }
 
     /** One is in the level. The erased body itself, not quite gone yet, does not count. */
     static void returned(ServerLevel level, Entity body) {
-        Kind kind = KINDS.get(OwnerClasses.plainName(body.getClass()));
+        Kind kind = KINDS().get().get(OwnerClasses.plainName(body.getClass()));
         Reference<Entity> old = kind == null ? null : kind.gone.get(body.getUUID());
         boolean banned = DeepErase.isBanned(body.getClass());
         if ((kind != null || banned) && (old == null || old.get() != body)) {
@@ -77,7 +82,7 @@ final class Comebacks {
     /** Its mod has tried to put in one of a kind that is not let in any more. */
     static void refused(ServerLevel level, Entity body) {
         // the ban outlasts the world, what was noted of the bodies does not
-        Kind kind = KINDS.computeIfAbsent(OwnerClasses.plainName(body.getClass()), k -> new Kind());
+        Kind kind = KINDS().get().computeIfAbsent(OwnerClasses.plainName(body.getClass()), k -> new Kind());
         if (kind.again != null) {
             return;
         }
@@ -110,7 +115,7 @@ final class Comebacks {
     static void tick(MinecraftServer server) {
         int now = server.getTickCount();
         askGuard();
-        for (Map.Entry<String, Kind> e : KINDS.entrySet()) {
+        for (Map.Entry<String, Kind> e : KINDS().get().entrySet()) {
             Kind kind = e.getValue();
             Entity body = kind.again;
             if (body == null || now < kind.notBefore) {
@@ -138,7 +143,7 @@ final class Comebacks {
     }
 
     static void clear() {
-        KINDS.clear();
+        KINDS().get().clear();
         CoreEraser.forgetReturning();
     }
 }

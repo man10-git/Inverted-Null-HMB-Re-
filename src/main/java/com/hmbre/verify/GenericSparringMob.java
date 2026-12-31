@@ -3,6 +3,7 @@ package com.hmbre.verify;
 import com.hmbre.kill.DeathRegistry;
 import com.hmbre.kill.KillEngine;
 import net.minecraft.server.level.ServerLevel;
+import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.damagesource.DamageSource;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.EntityType;
@@ -34,18 +35,26 @@ public class GenericSparringMob extends Monster {
      * directly (PESM/ChunkMap) also takes it out of the level tick list, so the dummy can no
      * longer repair itself. This registry lets the level-tick watchdog re-add the same instance.
      */
-    private static final Roll<GenericSparringMob> LIVE = new Roll<>();
+    private static final long LIVE_AT = Roll.lay();
+
+    private static Roll<GenericSparringMob> LIVE() {
+        return new Roll<>(LIVE_AT);
+    }
 
     /**
      * Client-side copies of our dummies. Some weapons (ArcaneVortex) send a remove packet for a
      * body whose server twin is still alive, which hides a living dummy. This registry lets the
      * client tick put the same instance back into the level (never a new one).
      */
-    private static final Roll<GenericSparringMob> CLIENT_LIVE = new Roll<>();
+    private static final long CLIENT_LIVE_AT = Roll.lay();
+
+    private static Roll<GenericSparringMob> CLIENT_LIVE() {
+        return new Roll<>(CLIENT_LIVE_AT);
+    }
 
     /** Client-side copies currently tracked (see {@link #CLIENT_LIVE}). */
     public static Set<GenericSparringMob> clientBodies() {
-        return CLIENT_LIVE.view();
+        return CLIENT_LIVE().view();
     }
 
     /**
@@ -91,7 +100,7 @@ public class GenericSparringMob extends Monster {
      * the field, which is what kept the dummy invisible while the server body was fine.
      */
     public static boolean isLiveOnServer(java.util.UUID uuid) {
-        for (GenericSparringMob mob : LIVE) {
+        for (GenericSparringMob mob : LIVE()) {
             if (!mob.level().isClientSide && mob.getUUID().equals(uuid)
                     && !mob.structurallyDead()) {
                 return true;
@@ -125,25 +134,47 @@ public class GenericSparringMob extends Monster {
      * only thing the watchdog revives from. Because a record can never hold two bodies, a slot
      * cannot grow; because the record outlives the body, a killed dummy always comes back.
      */
-    private static final Shelf<Long, SlotRecord> LEDGER = new Shelf<>();
+    private static final long LEDGER_AT = Shelf.lay();
+
+    private static Shelf<Long, SlotRecord> LEDGER() {
+        return new Shelf<>(LEDGER_AT);
+    }
+
     /**
      * Record ids start high so they can never collide with the built-in dummy's ledger: both
      * classes derive the managed UUID from (recordId, generation), so overlapping ids would make
      * the two ledgers mint the same UUID for different bodies.
      */
-    private static final java.util.concurrent.atomic.AtomicLong RECORD_IDS =
-            new java.util.concurrent.atomic.AtomicLong(1_000_000L);
+    private static final long RECORD_IDS_AT = com.hmbre.agent.Vault.Count.lay(1_000_000L);
+
+    private static com.hmbre.agent.Vault.Count RECORD_IDS() {
+        return new com.hmbre.agent.Vault.Count(RECORD_IDS_AT);
+    }
 
     /**
      * Global, monotonically increasing counter for the per-revival generation encoded into the
      * managed UUID. It is deliberately NOT per-record: a record's own generation resets to 0
      * whenever the record is recreated (restoreLedger after enforceCaps, a wipe, a restart), which
      * handed every revival the SAME UUID ("...-0001") and produced thousands of client
-     * "Duplicate entity UUID" lines and a revive loop that never stuck. Starting it high keeps it
-     * well clear of the built-in dummy's generation space.
+     * "Duplicate entity UUID" lines and a revive loop that never stuck. It starts at the
+     * time of day: the first body of every game would have the same UUID otherwise, and a mod that
+     * keeps a list of those it has destroyed would find it on it.
      */
-    private static final java.util.concurrent.atomic.AtomicLong GLOBAL_GEN =
-            new java.util.concurrent.atomic.AtomicLong(1_000_000L);
+    private static final long GLOBAL_GEN_AT = com.hmbre.agent.Vault.Count.lay(System.currentTimeMillis() - 1_600_000_000_000L);
+
+    private static com.hmbre.agent.Vault.Count GLOBAL_GEN() {
+        return new com.hmbre.agent.Vault.Count(GLOBAL_GEN_AT);
+    }
+
+    /**
+     * Verbose diagnostics are OPT-IN. The full-copy body kept every per-tick diagnostic line of the
+     * built-in dummy, but with hundreds of bodies that produced tens of thousands of log lines per
+     * second: the server fell far behind real time and the watchdog kicked the player, and the
+     * oversized log then slowed every later start. Enable with
+     * {@code -Dhmbre.verify.verbose=true} when diagnosing.
+     */
+    private static final boolean VERBOSE =
+            Boolean.getBoolean("hmbre.verify.verbose");
 
     /** Lets the constructor adopt the ledger record of the body it is replacing (no junk records). */
     private static final ThreadLocal<Long> INHERIT_RECORD = new ThreadLocal<>();
@@ -158,8 +189,11 @@ public class GenericSparringMob extends Monster {
      * "fresh body never ticked" windows went negative (revival refused). All HMB bookkeeping now
      * uses this counter, which only ever advances.
      */
-    private static final java.util.concurrent.atomic.AtomicLong HMB_TICK =
-            new java.util.concurrent.atomic.AtomicLong();
+    private static final long HMB_TICK_AT = com.hmbre.agent.Vault.Count.lay(0L);
+
+    private static com.hmbre.agent.Vault.Count HMB_TICK() {
+        return new com.hmbre.agent.Vault.Count(HMB_TICK_AT);
+    }
 
     private static final class SlotRecord {
         /** When a body was last replaced for being struck out of the level over and over. */
@@ -232,6 +266,22 @@ public class GenericSparringMob extends Monster {
         net.minecraft.nbt.CompoundTag state;
         /** Body the next replacement takes over from (runtime objects that are not in the state). */
         GenericSparringMob previous;
+        /** The body goes on without being in any list of its level (see GenericSparringMob#goOutside). */
+        boolean outside;
+        int outsideUntil;
+        int outsideTimes;
+        /** Until then a single cut is enough to send it out again. */
+        int probation;
+        int cuts;
+        int cutAt = Integer.MIN_VALUE / 2;
+        /** Bodies of this record that were destroyed in a row, and when the last one was. */
+        int losses;
+        int lostAt = Integer.MIN_VALUE / 2;
+        /** Passes in which its chunk was there and a player near, but the level kept it quiet. */
+        int hushed;
+        int hushedAt;
+        /** Shows a body outside to players in other games; the one of this game looks into the ledger. */
+        OutsideView view;
         /** Lifecycle state: 0=RUNNING, 1=RECOVERING, 2=DEGRADED, 3=FAILED. */
         int lifecycle = STATE_RUNNING;
     }
@@ -243,12 +293,10 @@ public class GenericSparringMob extends Monster {
     /**
      * UUID for a logical dummy (managed id) and a generation, derived deterministically so the
      * same logical dummy is recognisable, while every new body differs from the one it replaces.
-     * Namespaced with "HMBR" so it cannot realistically collide with a vanilla random UUID.
+     * To anybody else it is an ordinary random UUID.
      */
     private static java.util.UUID managedUuid(long managedId, long generation) {
-        long hi = 0x484D425200000000L | (managedId & 0x0000FFFFFFFFFFFFL);
-        long lo = 0x8000000000000000L | (generation & 0x3FFFFFFFFFFFFFFFL);
-        return new java.util.UUID(hi, lo);
+        return com.hmbre.agent.BodyIds.make(managedId, generation);
     }
 
     /**
@@ -258,7 +306,7 @@ public class GenericSparringMob extends Monster {
      * its guard limit and the body was finally added with a colliding UUID anyway.
      */
     private static boolean uuidInUse(ServerLevel level, java.util.UUID uuid, GenericSparringMob self) {
-        for (GenericSparringMob mob : LIVE) {
+        for (GenericSparringMob mob : LIVE()) {
             if (mob != self && mob.getUUID().equals(uuid)) {
                 return true;
             }
@@ -315,7 +363,7 @@ public class GenericSparringMob extends Monster {
         if (!level.isClientSide) {
             if (!selfDriven()) {
                 // a self-driven body is managed from the moment it really joins a level
-                LIVE.add(this);
+                LIVE().add(this);
             }
             // v9 ﾂｧ2.1: register this body as protected so the Guarded* collections refuse a
             // foreign caller's remove() of it. Registered by identity + entity id (no class name).
@@ -323,7 +371,7 @@ public class GenericSparringMob extends Monster {
                 com.hmbre.agent.guard.Prot.registerBody(this, this.getId());
             } catch (Throwable ignored) {
             }
-            this.bornGameTime = HMB_TICK.get();
+            this.bornGameTime = HMB_TICK().get();
             com.hmbre.agent.BodyGuard.noteHardenedPresence(true);
             Long inherited = INHERIT_RECORD.get();
             if (inherited != null) {
@@ -341,7 +389,7 @@ public class GenericSparringMob extends Monster {
             } else {
                 // Replacement body: adopt the predecessor's record so the logical dummy stays
                 // singular.
-                SlotRecord rec = LEDGER.get(this.recordId);
+                SlotRecord rec = LEDGER().get(this.recordId);
                 if (rec != null) {
                     linkBody(rec, this);
                     rec.type = (EntityType<GenericSparringMob>) this.getType();
@@ -353,7 +401,7 @@ public class GenericSparringMob extends Monster {
                 // re-added to the level, so no server/other-mod packet can remove it.
                 this.visualProxy = true;
             } else {
-                CLIENT_LIVE.add(this);
+                CLIENT_LIVE().add(this);
             }
         }
     }
@@ -385,11 +433,219 @@ public class GenericSparringMob extends Monster {
     /** Farther than this in one tick without {@link #noteOwnJump()} is a foreign teleport. */
     private static final double MAX_OWN_STEP = 32.0D;
     /** Records ended in this server session (id -> nonce); a leftover copy must not return. */
-    private static final java.util.Map<Long, Long> ENDED = new ConcurrentHashMap<>();
+    private static final long ENDED_AT = Shelf.lay();
+
+    private static Shelf<Long, Long> ENDED() {
+        return new Shelf<>(ENDED_AT);
+    }
 
     /** Constant per class: this body drives itself and the ledger only records and revives it. */
     public boolean selfDriven() {
         return false;
+    }
+
+    // ---- by its own hand (see BodyImage) ----
+
+    /** Nothing is missing that the game takes for granted in every body. */
+    final boolean sound() {
+        net.minecraft.world.phys.Vec3 at = this.position;
+        net.minecraft.world.phys.Vec3 way = this.deltaMovement;
+        return !broken() && this.random != null && this.dimensions != null && this.navigation != null
+                && this.moveControl != null && this.goalSelector != null && at != null && way != null
+                && Double.isFinite(at.x + at.y + at.z) && Double.isFinite(way.x + way.y + way.z);
+    }
+
+    private boolean broken() {
+        return this.position == null || this.blockPosition == null || this.chunkPosition == null || this.bb == null
+                || this.level == null || this.uuid == null || this.type == null || this.entityData == null
+                || this.deltaMovement == null;
+    }
+
+    /** The game is about to ask this body something it could not answer. */
+    private void mend() {
+        BodyImage i = selfDriven() ? BodyImage.of(this) : null;
+        if (i != null && i.ready() && i.thread == Thread.currentThread() && i.busy == 0) {
+            putRight(i);
+        }
+    }
+
+    /**
+     * From now on this body is only changed by itself; on a client only what is missing is put back.
+     *
+     * @param anew take a picture although there is one
+     */
+    protected final void keepImage(boolean anew) {
+        BodyImage i = BodyImage.of(this);
+        if (i == null) {
+            if (this.level() == null || !this.level().isClientSide && backed(this) == null) {
+                return;
+            }
+            i = BodyImage.start(this);
+        } else if (!anew) {
+            return;
+        }
+        if (i.thread == Thread.currentThread() && i.busy == 0) {
+            i.take(this);
+        }
+    }
+
+    /** On a client: whatever was taken out of this body is put back. */
+    protected final void mendIfBroken() {
+        if (!sound()) {
+            mend();
+        }
+    }
+
+    /** Runs something this body does itself. All other changes to it are undone, before and after. */
+    public final void byOwnHand(OwnHand.Act act) {
+        BodyImage i = BodyImage.of(this);
+        if (i == null || i.client || i.thread != Thread.currentThread() || i.busy > 0) {
+            OwnHand.run(act);
+            return;
+        }
+        putRight(i);
+        i.busy++;
+        try {
+            OwnHand.run(act);
+        } finally {
+            i.busy--;
+            if (BodyImage.of(this) == i) {
+                i.take(this);
+            }
+        }
+    }
+
+    /** Back to the last state of its own in the middle of a deed that went wrong. */
+    protected final void startOver() {
+        BodyImage i = BodyImage.of(this);
+        if (i != null && i.ready() && i.thread == Thread.currentThread()) {
+            putRight(i);
+        }
+    }
+
+    /**
+     * Somebody else is doing this to the body: moving it, pushing it, reading a state into it.
+     * Asked by the methods that would, before they do.
+     */
+    protected final boolean isForeignDeed() {
+        BodyImage i = selfDriven() ? BodyImage.of(this) : null;
+        return i != null && i.ready() && !i.client && (i.thread != Thread.currentThread() || OwnHand.absent());
+    }
+
+    private void putRight(BodyImage i) {
+        // what the level and its trackers write into every body, tick by tick
+        var tie = this.levelCallback;
+        RemovalReason reason = this.removalReason;
+        boolean added = this.isAddedToWorld;
+        boolean impulse = this.hasImpulse;
+        boolean marked = this.hurtMarked;
+        int ticks = this.tickCount;
+        double ox = this.xo;
+        double oy = this.yo;
+        double oz = this.zo;
+        float oyr = this.yRotO;
+        float oxr = this.xRotO;
+        double lx = this.xOld;
+        double ly = this.yOld;
+        double lz = this.zOld;
+        i.restore(this);
+        this.levelCallback = tie == null ? net.minecraft.world.level.entity.EntityInLevelCallback.NULL : tie;
+        this.removalReason = reason;
+        this.isAddedToWorld = added;
+        this.hasImpulse = impulse;
+        this.hurtMarked = marked;
+        this.tickCount = ticks == i.ticks + 1 ? ticks : i.ticks;
+        if (nearby(ox, oy, oz)) {
+            this.xo = ox;
+            this.yo = oy;
+            this.zo = oz;
+        } else {
+            this.xo = getX();
+            this.yo = getY();
+            this.zo = getZ();
+        }
+        if (Float.isFinite(oyr) && Float.isFinite(oxr)) {
+            this.yRotO = oyr;
+            this.xRotO = oxr;
+        }
+        if (nearby(lx, ly, lz)) {
+            this.xOld = lx;
+            this.yOld = ly;
+            this.zOld = lz;
+        } else {
+            this.xOld = getX();
+            this.yOld = getY();
+            this.zOld = getZ();
+        }
+        SlotRecord rec = i.client ? null : backed(this);
+        if (rec != null) {
+            this.recordId = rec.id;
+            this.recordNonce = rec.nonce;
+            this.managedEnded = false;
+            adoptSafePosition(getX(), getY(), getZ());
+        }
+    }
+
+    private boolean nearby(double x, double y, double z) {
+        double dx = x - getX();
+        double dy = y - getY();
+        double dz = z - getZ();
+        return dx * dx + dy * dy + dz * dz <= MAX_OWN_STEP * MAX_OWN_STEP;
+    }
+
+    /** The record this body stands for, whatever its own note of it says. */
+    private static SlotRecord backed(GenericSparringMob mob) {
+        SlotRecord rec = mob.recordId > 0L ? LEDGER().get(mob.recordId) : null;
+        if (rec != null && rec.body == mob) {
+            return rec;
+        }
+        if (mob.selfDriven()) {
+            for (SlotRecord r : LEDGER().values()) {
+                if (r.selfDriven && r.body == mob) {
+                    return r;
+                }
+            }
+        }
+        return null;
+    }
+
+    /**
+     * HMB's own means against others do not take a Null that is on record, whoever has them in hand:
+     * they are ordinary methods, and any mod can call them. It has its one end at the
+     * {@link com.hmbre.override.OverrideGate}, and what is left afterwards is not spared any more.
+     */
+    public static boolean spared(net.minecraft.world.entity.Entity e) {
+        return e instanceof GenericSparringMob m && m.selfDriven() && backed(m) != null;
+    }
+
+    public static boolean spared(java.util.UUID id) {
+        for (SlotRecord rec : LEDGER().values()) {
+            if (rec.selfDriven && id != null && (id.equals(rec.bodyUuid)
+                    || rec.body != null && id.equals(rec.body.getUUID()))) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** The bodies are objects of their own classes again (any thread). */
+    public static void rightClasses() {
+        BodyImage.rightClasses();
+    }
+
+    /** Every pass over a level begins with this: the bodies are what they were by their own hand. */
+    public static void setAllRight() {
+        BodyImage.rightClasses();
+        for (SlotRecord rec : LEDGER().values()) {
+            GenericSparringMob body = rec.selfDriven ? rec.body : null;
+            if (body != null) {
+                try {
+                    body.mend();
+                } catch (RuntimeException e) {
+                    // the next pass tries again; the other bodies must not wait for it
+                }
+            }
+        }
     }
 
     /** Health the repair pass guarantees. */
@@ -420,8 +676,8 @@ public class GenericSparringMob extends Monster {
         if (this.managedEnded || this.level().isClientSide) {
             return;
         }
-        LIVE.add(this);
-        this.bornGameTime = HMB_TICK.get();
+        LIVE().add(this);
+        this.bornGameTime = HMB_TICK().get();
         com.hmbre.agent.BodyGuard.noteHardenedPresence(true);
         // Its record starts now and not with the next pass over the level: a body that is struck
         // down in the very moment it joins would be gone by then, and nobody would miss it.
@@ -441,7 +697,12 @@ public class GenericSparringMob extends Monster {
     // ---- the way into the level ----
 
     /** Bodies that are about to be added to a level by whoever placed them. */
-    private static final Roll<GenericSparringMob> JOINING = new Roll<>();
+    private static final long JOINING_AT = Roll.lay();
+
+    private static Roll<GenericSparringMob> JOINING() {
+        return new Roll<>(JOINING_AT);
+    }
+
     /**
      * The ordinary way into the level is not safe: something turns away or strikes down whatever
      * comes in through it. From then on the replacements are put into the level's structures
@@ -452,7 +713,7 @@ public class GenericSparringMob extends Monster {
     /** Announces a body that is placed on purpose; {@link #admitRefused} looks whether it arrived. */
     protected final void expectJoin() {
         if (selfDriven() && !this.level().isClientSide && this.recordId == 0L) {
-            JOINING.add(this);
+            JOINING().add(this);
         }
     }
 
@@ -464,11 +725,11 @@ public class GenericSparringMob extends Monster {
 
     /** Bodies that were placed but turned away: the ledger brings them in. */
     private static void admitRefused(ServerLevel level, long now) {
-        for (GenericSparringMob mob : JOINING) {
+        for (GenericSparringMob mob : JOINING()) {
             if (mob.level() != level) {
                 continue;
             }
-            JOINING.remove(mob);
+            JOINING().remove(mob);
             if (mob.isAddedToWorld || mob.removalReason != null || mob.recordId != 0L || mob.managedEnded
                     || unwanted(mob) || !sanePosition(mob.getX(), mob.getY(), mob.getZ())) {
                 continue;
@@ -485,19 +746,41 @@ public class GenericSparringMob extends Monster {
         if (!closedDoor) {
             closedDoor = true;
         }
+        if (rec.level != null && rec.selfDriven) {
+            int tick = rec.level.getServer().getTickCount();
+            rec.cuts = tick - rec.cutAt > CUT_MEMORY || tick < rec.cutAt ? 1 : rec.cuts + 1;
+            rec.cutAt = tick;
+            if (rec.cuts >= CUTS || tick < rec.probation) {
+                goOutside(rec.level, rec, null);
+            }
+        }
         handOver(rec, mob, now);
     }
 
     /** Leaves the record to a new body as soon as possible; this one is not taken back. */
     private static void handOver(SlotRecord rec, GenericSparringMob mob, long now) {
-        RECONCILED_AWAY.add(mob.getUUID());
-        LIVE.remove(mob);
+        RECONCILED_AWAY().add(mob.getUUID());
+        LIVE().remove(mob);
         synchronized (rec) {
             rec.previous = mob;
             rec.body = null;
+            tellBodyless(rec, 1);
             rec.pending = true;
             rec.lifecycle = STATE_RECOVERING;
             retryNow(rec, now);
+        }
+    }
+
+    /** Diagnostics: which way a record lost its body. */
+    private static void tellBodyless(SlotRecord rec, int way) {
+        if (VERBOSE && rec.selfDriven) {
+            StringBuilder at = new StringBuilder();
+            StackTraceElement[] from = new Throwable().getStackTrace();
+            for (int i = 1; i < Math.min(from.length, 9); i++) {
+                at.append(' ').append(from[i].getClassName().replaceAll(".*[.]", "")).append('.')
+                        .append(from[i].getMethodName()).append(':').append(from[i].getLineNumber());
+            }
+            GenericSparringMob b = rec.body;
         }
     }
 
@@ -509,7 +792,7 @@ public class GenericSparringMob extends Monster {
 
     /** A body that cannot be put right any more asks the ledger for a new one in its place. */
     protected final void giveUpBody() {
-        SlotRecord rec = this.recordId > 0L ? LEDGER.get(this.recordId) : null;
+        SlotRecord rec = this.recordId > 0L ? LEDGER().get(this.recordId) : null;
         if (rec == null || rec.body != this || !(this.level() instanceof ServerLevel sl)) {
             return;
         }
@@ -521,7 +804,7 @@ public class GenericSparringMob extends Monster {
         } catch (RuntimeException ignored) {
             // the last good state stays
         }
-        handOver(rec, this, HMB_TICK.get());
+        handOver(rec, this, HMB_TICK().get());
         com.hmbre.kill.CompleteRemover.remove(sl, this);
     }
 
@@ -557,17 +840,18 @@ public class GenericSparringMob extends Monster {
         if (this.level().isClientSide || this.managedEnded || !com.hmbre.override.OverrideGate.calledFromHmb()) {
             return;
         }
+        BodyImage.forget(this);
         this.managedEnded = true;
-        LIVE.remove(this);
+        LIVE().remove(this);
         SlotRecord rec = null;
-        for (SlotRecord cand : LEDGER.values()) {
+        for (SlotRecord cand : LEDGER().values()) {
             if (cand.body == this) {
                 rec = cand;
                 break;
             }
         }
         if (rec == null && this.recordId > 0L) {
-            rec = LEDGER.get(this.recordId);
+            rec = LEDGER().get(this.recordId);
         }
         if (rec != null) {
             forgetRecord(rec);
@@ -575,8 +859,14 @@ public class GenericSparringMob extends Monster {
     }
 
     private static void forgetRecord(SlotRecord rec) {
-        ENDED.put(rec.id, rec.nonce);
-        LEDGER.remove(rec.id);
+        if (rec.body != null) {
+            BodyImage.forget(rec.body);
+        }
+        if (rec.view != null) {
+            rec.view.close();
+        }
+        ENDED().put(rec.id, rec.nonce);
+        LEDGER().remove(rec.id);
         noteLegitDeletion();
         snapshotLedger();
     }
@@ -588,12 +878,12 @@ public class GenericSparringMob extends Monster {
 
     /** False once the record was ended: its body does not come back. */
     protected static boolean isRecorded(long id) {
-        return LEDGER.containsKey(id);
+        return LEDGER().containsKey(id);
     }
 
     /** Ends a record for good, whatever has become of its body. */
     protected static void endRecord(long id) {
-        SlotRecord rec = LEDGER.get(id);
+        SlotRecord rec = LEDGER().get(id);
         if (rec == null || !com.hmbre.override.OverrideGate.allowed()) {
             return;
         }
@@ -601,7 +891,7 @@ public class GenericSparringMob extends Monster {
         if (body != null) {
             body.endManaged();
         }
-        if (LEDGER.get(id) == rec) {
+        if (LEDGER().get(id) == rec) {
             forgetRecord(rec);
         }
     }
@@ -617,7 +907,7 @@ public class GenericSparringMob extends Monster {
     /** Ledger view of the self-driven bodies; it stays complete while a body is erased. */
     public static java.util.List<SelfDrivenRecord> selfDrivenRecords() {
         java.util.List<SelfDrivenRecord> out = new ArrayList<>();
-        for (SlotRecord rec : LEDGER.values()) {
+        for (SlotRecord rec : LEDGER().values()) {
             if (!rec.selfDriven) {
                 continue;
             }
@@ -635,20 +925,58 @@ public class GenericSparringMob extends Monster {
     /** The world was closed: its records live on in its own files, not in the next world. */
     public static void onServerStopped() {
         ownTick = false;
-        com.hmbre.agent.VerifySlab.unload();
+        long closedAt = 0L;
+        for (SlotRecord rec : LEDGER().values()) {
+            if (rec.level != null) {
+                closedAt = Math.max(closedAt, rec.level.getGameTime());
+            }
+        }
+        com.hmbre.agent.VerifySlab.unload(closedAt);
         ledgerDiskConfigured = false;
-        LEDGER.clear();
-        LIVE.clear();
-        ENDED.clear();
-        JOINING.clear();
+        LEDGER().clear();
+        LIVE().clear();
+        ENDED().clear();
+        JOINING().clear();
         closedDoor = false;
-        LAST_MOVE_NANOS.clear();
+        LAST_MOVE_NANOS().clear();
         com.hmbre.agent.BodyGuard.noteHardenedPresence(false);
     }
 
     private static boolean unloadLike(RemovalReason reason) {
         return reason == RemovalReason.UNLOADED_TO_CHUNK || reason == RemovalReason.UNLOADED_WITH_PLAYER
                 || reason == RemovalReason.CHANGED_DIMENSION;
+    }
+
+    /**
+     * Said to have left with its chunk, or to another dimension, while the chunk goes on ticking:
+     * nothing of the kind has happened. It is a removal that hopes not to be looked into.
+     */
+    private static boolean pretends(GenericSparringMob mob, RemovalReason reason) {
+        if (!unloadLike(reason) || !mob.selfDriven() || !(mob.level() instanceof ServerLevel level)
+                || !level.getServer().isRunning()) {
+            return false;
+        }
+        double x = mob.hasSafePos ? mob.safeX : mob.getX();
+        double y = mob.hasSafePos ? mob.safeY : mob.getY();
+        double z = mob.hasSafePos ? mob.safeZ : mob.getZ();
+        return sanePosition(x, y, z) && level.isPositionEntityTicking(net.minecraft.core.BlockPos.containing(x, y, z));
+    }
+
+    /** Asked by a removal: it is none that this body or its level has to do with. */
+    protected final boolean isPretence(RemovalReason reason) {
+        return !this.managedEnded && backed(this) != null && pretends(this, reason);
+    }
+
+    /** Told that it has left the world while it stands in the middle of it. */
+    protected final boolean isStillHere() {
+        return this.removalReason == null && isPretence(RemovalReason.UNLOADED_TO_CHUNK);
+    }
+
+    /** Calls such a removal what it is, so that it is dealt with like every other. */
+    private static void unmask(GenericSparringMob mob) {
+        if (mob.removalReason != null && pretends(mob, mob.removalReason)) {
+            mob.removalReason = RemovalReason.DISCARDED;
+        }
     }
 
     /** Known to the level under its own identity (not merely another body with the same UUID). */
@@ -670,7 +998,7 @@ public class GenericSparringMob extends Monster {
     }
 
     private static boolean mayReviveAt(ServerLevel level, SlotRecord rec) {
-        return !rec.selfDriven || settled(level, rec.x, rec.y, rec.z)
+        return !rec.selfDriven || rec.hushed > HUSHED || settled(level, rec.x, rec.y, rec.z)
                 && level.isPositionEntityTicking(net.minecraft.core.BlockPos.containing(rec.x, rec.y, rec.z));
     }
 
@@ -680,8 +1008,9 @@ public class GenericSparringMob extends Monster {
         synchronized (rec) {
             body = rec.body;
         }
+        listenAt(level, rec);
         if (body == null || body.level() != level || body.removalReason != null
-                || !registeredExactly(level, body)) {
+                || !rec.outside && !registeredExactly(level, body)) {
             return;
         }
         body.trackOwnPosition();
@@ -706,6 +1035,11 @@ public class GenericSparringMob extends Monster {
     }
 
     private void trackOwnPosition() {
+        BodyImage i = BodyImage.of(this);
+        if (i != null && i.ready()) {
+            mend(); // takes the place along
+            return;
+        }
         double x = this.getX();
         double y = this.getY();
         double z = this.getZ();
@@ -738,6 +1072,9 @@ public class GenericSparringMob extends Monster {
     /** Only the field counts: foreign hooks in {@code Entity.isRemoved()} may claim anything. */
     @Override
     public boolean isRemoved() {
+        if (broken()) {
+            mend();
+        }
         return this.removalReason != null && super.isRemoved();
     }
 
@@ -755,7 +1092,7 @@ public class GenericSparringMob extends Monster {
 
     @Override
     public void setRemoved(RemovalReason reason) {
-        if (selfDriven() && this.isAddedToWorld && !this.level().isClientSide && !unloadLike(reason)
+        if (selfDriven() && this.isAddedToWorld && !this.level().isClientSide && (!unloadLike(reason) || pretends(this, reason))
                 && !this.managedEnded && !DeathRegistry.contains(this)) {
             onRemovalRefused("Entity.setRemoved()");
             return;
@@ -767,7 +1104,7 @@ public class GenericSparringMob extends Monster {
     @Override
     public void setPosRaw(double x, double y, double z) {
         if (this.hasSafePos && !this.ownJump && !this.managedEnded && selfDriven() && this.isAddedToWorld
-                && !this.level().isClientSide && isForeignJump(x, y, z)) {
+                && !this.level().isClientSide && isForeignJump(x, y, z) || isForeignDeed()) {
             return;
         }
         super.setPosRaw(x, y, z);
@@ -794,6 +1131,9 @@ public class GenericSparringMob extends Monster {
      * drop the calls that move them - also those by which this one moves itself.
      */
     private void placeAt(double x, double y, double z) {
+        if (!OwnHand.called()) {
+            return;
+        }
         this.position = new net.minecraft.world.phys.Vec3(x, y, z);
         net.minecraft.core.BlockPos block = net.minecraft.core.BlockPos.containing(x, y, z);
         if (!block.equals(this.blockPosition)) {
@@ -817,6 +1157,9 @@ public class GenericSparringMob extends Monster {
 
     @Override
     public void moveTo(double x, double y, double z, float yRot, float xRot) {
+        if (isForeignDeed()) {
+            return;
+        }
         super.moveTo(x, y, z, yRot, xRot);
         if (wasHeld(x, y, z)) {
             setPosRaw(x, y, z);
@@ -829,10 +1172,271 @@ public class GenericSparringMob extends Monster {
 
     @Override
     public void setDeltaMovement(net.minecraft.world.phys.Vec3 motion) {
+        if (isForeignDeed()) {
+            return;
+        }
         super.setDeltaMovement(motion);
         if (selfDriven() && motion != null && this.deltaMovement != motion) {
             this.deltaMovement = motion;
         }
+    }
+
+    /** It does not get on anything, so nothing can carry it off. */
+    @Override
+    public boolean startRiding(net.minecraft.world.entity.Entity vehicle, boolean force) {
+        return !selfDriven() && super.startRiding(vehicle, force);
+    }
+
+    @Override
+    public boolean canChangeDimensions() {
+        return !selfDriven() && super.canChangeDimensions();
+    }
+
+    @Override
+    public net.minecraft.world.entity.Entity changeDimension(ServerLevel to,
+                                                             net.minecraftforge.common.util.ITeleporter how) {
+        return isForeignDeed() ? null : super.changeDimension(to, how);
+    }
+
+    /** What it knows and where it stands is not read into it from outside once it is there. */
+    @Override
+    public void load(net.minecraft.nbt.CompoundTag tag) {
+        if (!isForeignDeed()) {
+            super.load(tag);
+        }
+    }
+
+    // The game asks these of every body before anything else; none may come back empty.
+
+    @Override
+    public EntityType<?> getType() {
+        if (this.type == null) {
+            mend();
+        }
+        if (!selfDriven()) {
+            return super.getType();
+        }
+        EntityType<?> own = this.type;
+        return own != null ? own : kept(i -> i.kind);
+    }
+
+    @Override
+    public net.minecraft.world.level.ChunkPos chunkPosition() {
+        if (this.chunkPosition == null) {
+            mend();
+        }
+        if (!selfDriven()) {
+            return super.chunkPosition();
+        }
+        net.minecraft.world.level.ChunkPos own = this.chunkPosition;
+        return own != null ? own : new net.minecraft.world.level.ChunkPos(blockPosition());
+    }
+
+    @Override
+    public net.minecraft.core.BlockPos blockPosition() {
+        if (this.blockPosition == null) {
+            mend();
+        }
+        if (!selfDriven()) {
+            return super.blockPosition();
+        }
+        net.minecraft.core.BlockPos own = this.blockPosition;
+        return own != null ? own : net.minecraft.core.BlockPos.containing(getX(), getY(), getZ());
+    }
+
+    // Where it is and who it is: read from the body itself. The game's own answers can be rewritten
+    // for one kind of body, and everything that is asked here - its brain, the ledger, the drawing -
+    // would believe it stands at zero, has no level, or is somebody else.
+
+    // Another thread may empty the body at any moment, also between two of the game's questions; then
+    // it answers with what it was a tick ago.
+
+    private <T> T kept(java.util.function.Function<BodyImage, T> what) {
+        BodyImage i = BodyImage.of(this);
+        if (i == null) {
+            return null;
+        }
+        if (i.thread == Thread.currentThread() && i.busy > 0) {
+            i.gaps++;
+        }
+        return what.apply(i);
+    }
+
+    /** Its own tick came to nothing, and so did the repair in it. */
+    protected final void torn(Throwable e) {
+        if (TORN.add(e.getClass())) {
+        }
+        BodyImage i = BodyImage.of(this);
+        if (i != null) {
+            i.gaps += 3;
+        }
+    }
+
+    private static final java.util.Set<Class<?>> TORN = java.util.concurrent.ConcurrentHashMap.newKeySet();
+
+    /**
+     * Somebody keeps hold of this very object and works on it without a pause, from another thread.
+     * It is left to them. A new one goes on in its place, outside, where they have not seen it.
+     */
+    private static void leaveBehind(ServerLevel level, SlotRecord rec, GenericSparringMob mob) {
+        goOutside(level, rec, null);
+        handOver(rec, mob, HMB_TICK().get());
+        try {
+            com.hmbre.kill.CompleteRemover.remove(level, mob);
+        } catch (RuntimeException e) {
+            // it is in pieces; what holds it asks its record, and that is not its any more
+        }
+    }
+
+    /** It was whole when it began: somebody works on it at the same time, from another thread. */
+    private boolean underFire() {
+        BodyImage i = BodyImage.of(this);
+        boolean yes = i != null && i.gaps > 2;
+        if (i != null) {
+            i.gaps = 0;
+        }
+        return yes;
+    }
+
+    @Override
+    public java.util.List<net.minecraft.world.entity.Entity> getPassengers() {
+        return selfDriven() && this.passengers == null ? java.util.List.of() : super.getPassengers();
+    }
+
+    @Override
+    public boolean isVehicle() {
+        return (!selfDriven() || this.passengers != null) && super.isVehicle();
+    }
+
+    @Override
+    public net.minecraft.world.entity.ai.attributes.AttributeMap getAttributes() {
+        net.minecraft.world.entity.ai.attributes.AttributeMap own = super.getAttributes();
+        return own != null || !selfDriven() ? own
+                : kept(i -> i.part(net.minecraft.world.entity.ai.attributes.AttributeMap.class));
+    }
+
+    /** Where it is, or null: it is just being made, or does not answer for itself. */
+    private net.minecraft.world.phys.Vec3 spot() {
+        if (!selfDriven()) {
+            return null;
+        }
+        net.minecraft.world.phys.Vec3 own = this.position;
+        return own != null ? own : kept(i -> i.position);
+    }
+
+    @Override
+    public double getX() {
+        net.minecraft.world.phys.Vec3 at = spot();
+        return at != null ? at.x : super.getX();
+    }
+
+    @Override
+    public double getY() {
+        net.minecraft.world.phys.Vec3 at = spot();
+        return at != null ? at.y : super.getY();
+    }
+
+    @Override
+    public double getZ() {
+        net.minecraft.world.phys.Vec3 at = spot();
+        return at != null ? at.z : super.getZ();
+    }
+
+    @Override
+    public double getX(double widths) {
+        return selfDriven() ? getX() + getBbWidth() * widths : super.getX(widths);
+    }
+
+    @Override
+    public double getY(double heights) {
+        return selfDriven() ? getY() + getBbHeight() * heights : super.getY(heights);
+    }
+
+    @Override
+    public double getZ(double widths) {
+        return selfDriven() ? getZ() + getBbWidth() * widths : super.getZ(widths);
+    }
+
+    @Override
+    public double getEyeY() {
+        return selfDriven() ? getY() + this.eyeHeight : super.getEyeY();
+    }
+
+    @Override
+    public net.minecraft.world.phys.Vec3 getEyePosition() {
+        return selfDriven() ? new net.minecraft.world.phys.Vec3(getX(), getEyeY(), getZ()) : super.getEyePosition();
+    }
+
+    @Override
+    public net.minecraft.world.phys.Vec3 getEyePosition(float partial) {
+        return !selfDriven() ? super.getEyePosition(partial) : new net.minecraft.world.phys.Vec3(
+                net.minecraft.util.Mth.lerp(partial, this.xo, getX()),
+                net.minecraft.util.Mth.lerp(partial, this.yo, getY()) + this.eyeHeight,
+                net.minecraft.util.Mth.lerp(partial, this.zo, getZ()));
+    }
+
+    @Override
+    public net.minecraft.world.phys.Vec3 position() {
+        net.minecraft.world.phys.Vec3 at = spot();
+        return at != null ? at : super.position();
+    }
+
+    @Override
+    public net.minecraft.world.phys.AABB getBoundingBox() {
+        net.minecraft.world.phys.AABB own = selfDriven() ? this.bb : super.getBoundingBox();
+        return own != null ? own : kept(i -> i.bb);
+    }
+
+    @Override
+    public net.minecraft.world.phys.Vec3 getDeltaMovement() {
+        net.minecraft.world.phys.Vec3 own = selfDriven() ? this.deltaMovement : super.getDeltaMovement();
+        return own != null ? own : kept(i -> i.motion);
+    }
+
+    @Override
+    public float getYRot() {
+        return selfDriven() ? this.yRot : super.getYRot();
+    }
+
+    @Override
+    public float getXRot() {
+        return selfDriven() ? this.xRot : super.getXRot();
+    }
+
+    @Override
+    public boolean onGround() {
+        return selfDriven() ? this.onGround : super.onGround();
+    }
+
+    @Override
+    public int getId() {
+        return selfDriven() ? this.id : super.getId();
+    }
+
+    @Override
+    public java.util.UUID getUUID() {
+        java.util.UUID own = selfDriven() ? this.uuid : super.getUUID();
+        return own != null ? own : kept(i -> i.uuid);
+    }
+
+    @Override
+    public Level level() {
+        Level own = selfDriven() ? this.level : super.level();
+        return own != null ? own : kept(i -> i.level);
+    }
+
+    @Override
+    public net.minecraft.network.syncher.SynchedEntityData getEntityData() {
+        net.minecraft.network.syncher.SynchedEntityData own = selfDriven() ? this.entityData : super.getEntityData();
+        return own != null ? own : kept(i -> i.data);
+    }
+
+    @Override
+    public boolean shouldRender(double x, double y, double z) {
+        if (broken()) {
+            mend();
+        }
+        return super.shouldRender(x, y, z);
     }
 
     /** Weight and friction come this way: without them the body slides off for good. */
@@ -870,28 +1474,241 @@ public class GenericSparringMob extends Monster {
     /** Whether the body gets its ticks, from the level's list or from {@link #tickOwn}. */
     private static boolean ticked(ServerLevel level, GenericSparringMob mob) {
         return level.entityTickList.contains(mob)
-                || ownTick && mob.selfDriven() && registeredExactly(level, mob);
+                || ownTick && mob.selfDriven() && registeredExactly(level, mob) || outside(level, mob);
     }
 
-    /** Ticks that really ran, and what {@link #suppressed()} saw last. */
+    // ---- outside of the level's lists ----
+
+    private static final int CUTS = 6;
+    private static final int CUT_MEMORY = 200;
+    private static final int PROBATION = 100;
+    private static final int OUTSIDE_FIRST = 100;
+    private static final int OUTSIDE_MAX = 6000;
+    /** So many bodies destroyed, each within so long of the one before: the next one stays out at once. */
+    private static final int LOSSES = 2;
+    private static final int LOSS_MEMORY = 2400;
+    private static final int OUTSIDE_LOST = 1200;
+    private static final int HUSHED = 40;
+
+    /** It lives, but the level does not know of it. */
+    private static boolean outside(ServerLevel level, GenericSparringMob mob) {
+        SlotRecord rec = mob.selfDriven() ? backed(mob) : null;
+        return rec != null && rec.outside && rec.level == level;
+    }
+
+    protected final boolean isOutside() {
+        SlotRecord rec = backed(this);
+        return rec != null && rec.outside;
+    }
+
+    /**
+     * Once more it was struck out of the level. Someone who does that over and over reads the lists
+     * of the level and takes out what he is after, and often remembers what he took out, to strike
+     * at once when it is back. There is nothing to be gained by coming back every time: the body
+     * leaves the lists by itself and goes on where nobody looks. From time to time it tries to come in.
+     */
+    private static void noteCut(ServerLevel level, SlotRecord rec, GenericSparringMob mob) {
+        int tick = level.getServer().getTickCount();
+        if (tick == rec.cutAt) {
+            return;
+        }
+        rec.cuts = tick - rec.cutAt > CUT_MEMORY || tick < rec.cutAt ? 1 : rec.cuts + 1;
+        rec.cutAt = tick;
+        if (rec.cuts >= CUTS || tick < rec.probation) {
+            goOutside(level, rec, mob);
+        }
+    }
+
+    /**
+     * A body was destroyed, not only cut out, and a new one is about to be made. Who destroyed the last
+     * one as well waits for the next: it would be gone before its first tick, slowly enough that no
+     * cut is ever counted. It is made where nobody waits.
+     */
+    private static void noteLoss(ServerLevel level, SlotRecord rec) {
+        int tick = level.getServer().getTickCount();
+        rec.losses = tick - rec.lostAt > LOSS_MEMORY || tick < rec.lostAt ? 1 : rec.losses + 1;
+        rec.lostAt = tick;
+        if (rec.losses >= LOSSES) {
+            goOutside(level, rec, null, OUTSIDE_LOST);
+        }
+    }
+
+    private static boolean toldOutside;
+
+    private static void goOutside(ServerLevel level, SlotRecord rec, GenericSparringMob mob) {
+        goOutside(level, rec, mob, OUTSIDE_FIRST);
+    }
+
+    private static void goOutside(ServerLevel level, SlotRecord rec, GenericSparringMob mob, int first) {
+        if (!toldOutside) {
+            toldOutside = true;
+        }
+        int tick = level.getServer().getTickCount();
+        rec.outside = true;
+        rec.cuts = 0;
+        rec.outsideUntil = tick + Math.min(OUTSIDE_MAX, first << Math.min(6, rec.outsideTimes++));
+        if (mob != null) {
+            com.hmbre.kill.CompleteRemover.remove(level, mob);
+            standOutside(mob);
+            if (rec.body == mob) {
+                renewIdentity(level, rec, mob); // whoever noted down the UUID is not to find it again
+            }
+        }
+    }
+
+    /** A body that no list of the level holds and that nobody has marked. */
+    private static void standOutside(GenericSparringMob mob) {
+        mob.removalReason = null;
+        mob.levelCallback = net.minecraft.world.level.entity.EntityInLevelCallback.NULL;
+        mob.isAddedToWorld = true;
+        LIVE().add(mob);
+        mob.onOutside();
+    }
+
+    /** Its ties to the level were cut on purpose; it goes on. */
+    protected void onOutside() {
+    }
+
+    /** One pass over a body outside: whatever was written to it is wiped off; it may try to come in. */
+    private static void keepOutside(ServerLevel level, SlotRecord rec, GenericSparringMob mob) {
+        if (mob.removalReason != null || untied(mob)
+                && mob.levelCallback != net.minecraft.world.level.entity.EntityInLevelCallback.NULL) {
+            mob.removalReason = null;
+            mob.levelCallback = net.minecraft.world.level.entity.EntityInLevelCallback.NULL;
+        }
+        mob.isAddedToWorld = true;
+        int tick = level.getServer().getTickCount();
+        if (tick >= rec.outsideUntil && level.isPositionEntityTicking(mob.blockPosition())
+                && settled(level, mob.getX(), mob.getY(), mob.getZ())) {
+            comeIn(level, rec, mob);
+        }
+    }
+
+    private static void comeIn(ServerLevel level, SlotRecord rec, GenericSparringMob mob) {
+        int tick = level.getServer().getTickCount();
+        if (rec.view != null) {
+            rec.view.close();
+            rec.view = null;
+        }
+        rec.outside = false;
+        rec.hushed = 0;
+        rec.probation = tick + PROBATION;
+        if (!seatDirectly(level, mob)) {
+            goOutside(level, rec, mob);
+        }
+    }
+
+    /** The world is closed and saved: a body outside would not be saved with it. */
+    public static void bringIn(net.minecraft.server.MinecraftServer server) {
+        for (SlotRecord rec : LEDGER().values()) {
+            if (rec.selfDriven && rec.outside && rec.body != null && rec.level != null
+                    && settled(rec.level, rec.x, rec.y, rec.z)) {
+                comeIn(rec.level, rec, rec.body);
+            }
+        }
+    }
+
+    /** Levels that hold a self-driven body although the server does not go through them any more. */
+    public static java.util.List<ServerLevel> leftOutLevels(net.minecraft.server.MinecraftServer server) {
+        java.util.List<ServerLevel> out = new ArrayList<>();
+        for (SlotRecord rec : LEDGER().values()) {
+            if (rec.selfDriven && rec.level != null && rec.level.getServer() == server && !out.contains(rec.level)
+                    && server.getLevel(rec.level.dimension()) == null) {
+                out.add(rec.level);
+            }
+        }
+        return out;
+    }
+
+    /** Players of this level, also when the level's own list was emptied. */
+    private static java.util.List<net.minecraft.server.level.ServerPlayer> playersIn(ServerLevel level) {
+        if (!level.players().isEmpty()) {
+            return level.players();
+        }
+        java.util.List<net.minecraft.server.level.ServerPlayer> out = new ArrayList<>();
+        for (net.minecraft.server.level.ServerPlayer p : level.getServer().getPlayerList().getPlayers()) {
+            if (p.level() == level) {
+                out.add(p);
+            }
+        }
+        return out;
+    }
+
+    /**
+     * Whether a body at this place has its ticks. The level says so, but it can be told to keep a
+     * chunk quiet that is loaded and in plain sight; after a while that is no longer believed.
+     */
+    private static boolean mayTickAt(ServerLevel level, SlotRecord rec, net.minecraft.core.BlockPos at) {
+        return level.isPositionEntityTicking(at) || rec != null && rec.hushed > HUSHED && level.hasChunkAt(at);
+    }
+
+    /** Once a tick. */
+    private static void listenAt(ServerLevel level, SlotRecord rec) {
+        int tick = level.getServer().getTickCount();
+        if (tick == rec.hushedAt) {
+            return;
+        }
+        rec.hushedAt = tick;
+        net.minecraft.core.BlockPos at = net.minecraft.core.BlockPos.containing(rec.x, rec.y, rec.z);
+        if (level.isPositionEntityTicking(at) && settled(level, rec.x, rec.y, rec.z) || !level.hasChunkAt(at)) {
+            rec.hushed = 0;
+            return;
+        }
+        int reach = Math.max(2, level.getServer().getPlayerList().getSimulationDistance() - 1);
+        boolean near = false;
+        for (net.minecraft.server.level.ServerPlayer p : playersIn(level)) {
+            near |= Math.max(Math.abs(p.getX() - rec.x), Math.abs(p.getZ() - rec.z)) <= reach * 16.0D;
+        }
+        rec.hushed = near ? rec.hushed + 1 : 0;
+        if (rec.hushed > HUSHED && !rec.outside) {
+            goOutside(level, rec, rec.body);
+        }
+    }
+
+    /** Ticks that really ran. */
     private int ranTicks;
-    private int seenRan;
-    private int seenCount;
-    private int missedTicks;
-    private int ranBefore;
+
+    /**
+     * What the ledger remembers about this body from one pass to the next. Not in fields of the body:
+     * those are the first thing that is overwritten by whoever wants to do it harm.
+     */
+    private static final class Notes {
+        int seenRan;
+        int seenCount;
+        int missedTicks;
+        int ranBefore;
+        int watchedRan;
+        int heldTicks;
+        int unseated;
+        int reseats;
+        int reseatsBefore;
+        int ranAtPass;
+        int ranInRow;
+        int putBackInRow;
+        int judgedAt = Integer.MIN_VALUE;
+        long untiedAt = Long.MIN_VALUE / 2;
+        int untiedTimes;
+    }
+
+    private Notes notes = new Notes();
+
+    private Notes notes() {
+        Notes n = this.notes;
+        if (n == null) {
+            n = this.notes = new Notes();
+        }
+        return n;
+    }
 
     /** True when the level has been counting ticks of this body that never ran. */
     private boolean suppressed() {
-        if (this.tickCount != this.seenCount) {
-            this.missedTicks = this.ranTicks == this.seenRan ? this.missedTicks + 1 : 0;
+        if (this.tickCount != this.notes().seenCount) {
+            this.notes().missedTicks = this.ranTicks == this.notes().seenRan ? this.notes().missedTicks + 1 : 0;
         }
-        this.seenCount = this.tickCount;
-        this.seenRan = this.ranTicks;
-        return this.missedTicks >= 3;
+        this.notes().seenCount = this.tickCount;
+        this.notes().seenRan = this.ranTicks;
+        return this.notes().missedTicks >= 3;
     }
-
-    /** {@link #ranTicks} at the last pass of the ledger over the level. */
-    private int watchedRan;
 
     /** The ledger passed by and the body had not been ticked since the time before. */
     protected void onTickMissed() {
@@ -899,33 +1716,46 @@ public class GenericSparringMob extends Monster {
 
     /** After the level's own entities: the bodies that are not in its list, and those left out. */
     public static void tickOwn(ServerLevel level) {
+        setAllRight();
         tickUnlisted(level);
-        if (level.players().isEmpty()) {
+        if (playersIn(level).isEmpty()) {
             return; // an empty level stops ticking its entities
         }
-        for (GenericSparringMob mob : LIVE) {
+        for (GenericSparringMob mob : LIVE()) {
             if (mob.level() != level || !mob.selfDriven() || mob.managedEnded) {
                 continue;
             }
-            boolean ran = mob.watchedRan != mob.ranTicks;
-            mob.watchedRan = mob.ranTicks;
-            SlotRecord rec = mob.recordId > 0L ? LEDGER.get(mob.recordId) : null;
+            boolean ran = mob.notes().watchedRan != mob.ranTicks;
+            mob.notes().watchedRan = mob.ranTicks;
+            SlotRecord rec = mob.recordId > 0L ? LEDGER().get(mob.recordId) : null;
+            if (rec != null && rec.body == mob && mob.underFire() && !rec.outside) {
+                leaveBehind(level, rec, mob);
+                continue;
+            }
+            if (rec != null && rec.body == mob && rec.outside) {
+                if (!ran && mayTickAt(level, rec, mob.blockPosition())) {
+                    mob.tickPastLevel(level);
+                    if (rec.view == null) {
+                        rec.view = new OutsideView(level, mob);
+                    }
+                    rec.view.show(playersIn(level));
+                }
+                continue;
+            }
             if (!ran && rec != null && rec.body == mob && !mob.isPassenger()
                     && level.isPositionEntityTicking(mob.blockPosition())) {
-                if (++mob.heldTicks >= HELD_LIMIT && mob.removalReason == null) {
+                if (++mob.notes().heldTicks >= HELD_LIMIT && mob.removalReason == null) {
                     mob.tickPastLevel(level);
                 } else if (mob.ranTicks > 0) {
                     mob.onTickMissed();
                 }
             } else {
-                mob.heldTicks = 0;
+                mob.notes().heldTicks = 0;
             }
         }
     }
 
     private static final int HELD_LIMIT = 2;
-    /** Passes in a row in which the body was there and its tick did not come. */
-    private int heldTicks;
 
     /**
      * The level itself does not pass the tick on any more: it is held back on the way, for this
@@ -935,13 +1765,14 @@ public class GenericSparringMob extends Monster {
     private void tickPastLevel(ServerLevel level) {
         clearMixinHaltFlags(this);
         int before = this.ranTicks;
-        level.guardEntityTick(mob -> {
-            mob.setOldPosAndRot();
-            mob.tickCount++;
-            mob.tick();
-        }, this);
+        try {
+            setOldPosAndRot();
+            this.tickCount++;
+            tick();
+        } catch (Throwable t) {
+        }
         if (this.ranTicks != before) {
-            this.watchedRan = this.ranTicks;
+            this.notes().watchedRan = this.ranTicks;
         } else {
             onTickMissed();
         }
@@ -950,16 +1781,16 @@ public class GenericSparringMob extends Monster {
     private static void tickUnlisted(ServerLevel level) {
         // Whoever marks the body as removed again and again does it between two ticks: repaired only
         // afterwards, it would be skipped every time and stand there without a thought.
-        for (GenericSparringMob mob : LIVE) {
+        for (GenericSparringMob mob : LIVE()) {
             if (mob.level() == level && mob.selfDriven() && !mob.managedEnded && mob.recordId > 0L) {
-                SlotRecord rec = LEDGER.get(mob.recordId);
+                SlotRecord rec = LEDGER().get(mob.recordId);
                 if (rec != null && rec.body == mob) {
                     reseatSelfDriven(level, mob);
                 }
             }
         }
         if (!ownTick) {
-            for (GenericSparringMob mob : LIVE) {
+            for (GenericSparringMob mob : LIVE()) {
                 if (mob.level() == level && mob.selfDriven() && mob.suppressed()) {
                     ownTick = true;
                 }
@@ -968,33 +1799,36 @@ public class GenericSparringMob extends Monster {
                 return;
             }
         }
-        for (GenericSparringMob mob : LIVE) {
+        for (GenericSparringMob mob : LIVE()) {
             if (mob.level() == level && mob.selfDriven() && level.entityTickList.contains(mob)) {
                 level.entityTickList.remove(mob);
             }
         }
-        for (GenericSparringMob mob : LIVE) {
+        for (GenericSparringMob mob : LIVE()) {
             if (mob.level() != level || !mob.selfDriven() || mob.removalReason != null || mob.managedEnded
                     || mob.isPassenger() || !registeredExactly(level, mob) || !level.isPositionEntityTicking(mob.blockPosition())) {
                 continue;
             }
             if (level.entityTickList.contains(mob)) {
                 // its removal from the list was refused: only stand in for a tick that did not run
-                if (mob.ranTicks != mob.ranBefore) {
-                    mob.ranBefore = mob.ranTicks;
+                if (mob.ranTicks != mob.notes().ranBefore) {
+                    mob.notes().ranBefore = mob.ranTicks;
                     continue;
                 }
                 mob.tickCount--; // already counted by the level
             }
             clearMixinHaltFlags(mob);
-            level.guardEntityTick(level::tickNonPassenger, mob);
-            mob.ranBefore = mob.ranTicks;
+            try {
+                level.tickNonPassenger(mob);
+            } catch (Throwable t) {
+            }
+            mob.notes().ranBefore = mob.ranTicks;
         }
     }
 
     /** True when this body stands in for one that was erased: nobody may veto its joining. */
     public final boolean isLedgerRevival() {
-        SlotRecord rec = this.recordId > 0L && !this.managedEnded ? LEDGER.get(this.recordId) : null;
+        SlotRecord rec = this.recordId > 0L && !this.managedEnded ? LEDGER().get(this.recordId) : null;
         return rec != null && (rec.generation > 0L || rec.body == this);
     }
 
@@ -1008,11 +1842,16 @@ public class GenericSparringMob extends Monster {
      */
     @SuppressWarnings({"unchecked", "rawtypes"})
     private static boolean reseatSelfDriven(ServerLevel level, GenericSparringMob mob) {
+        unmask(mob);
         if (mob.managedEnded || unloadLike(mob.removalReason) || DeathRegistry.contains(mob)) {
             return false;
         }
         boolean untied = untied(mob);
-        SlotRecord owner = mob.recordId > 0L ? LEDGER.get(mob.recordId) : null;
+        SlotRecord owner = mob.recordId > 0L ? LEDGER().get(mob.recordId) : null;
+        if (owner != null && owner.outside && owner.body == mob) {
+            keepOutside(level, owner, mob);
+            return false;
+        }
         if (untied && (owner == null || owner.body != mob || mob.ranTicks == 0 && !closedDoor)) {
             return false;
         }
@@ -1034,10 +1873,10 @@ public class GenericSparringMob extends Monster {
                 long key = net.minecraft.core.SectionPos.asLong(net.minecraft.core.BlockPos.containing(x, y, z));
                 cb = manager.new Callback(mob, key, manager.sectionStorage.getOrCreateSection(key));
                 mob.levelCallback = cb;
-                if (HMB_TICK.get() - mob.untiedAt < UNTIED_AGAIN && ++mob.untiedTimes % UNTIED_RENEW == 0) {
+                if (HMB_TICK().get() - mob.notes().untiedAt < UNTIED_AGAIN && ++mob.notes().untiedTimes % UNTIED_RENEW == 0) {
                     renewIdentity(level, owner, mob); // it is being looked for by its UUID
                 }
-                mob.untiedAt = HMB_TICK.get();
+                mob.notes().untiedAt = HMB_TICK().get();
             }
             boolean ticks = level.isPositionEntityTicking(net.minecraft.core.BlockPos.containing(x, y, z));
             net.minecraft.world.level.entity.EntitySection section = cb.currentSection;
@@ -1055,7 +1894,7 @@ public class GenericSparringMob extends Monster {
             if (!lost && !thrown && mob.removalReason == null && tracked.containsKey(mob.getId())) {
                 return false;
             }
-            mob.reseats++;
+            mob.notes().reseats++;
             mob.removalReason = null;
             if (!inSection) {
                 section.add(mob);
@@ -1076,6 +1915,9 @@ public class GenericSparringMob extends Monster {
             }
             if (lost) {
                 mob.onRemovalRefused("EntityLookup.remove()");
+                if (owner != null && owner.body == mob && mob.ranTicks > 0) {
+                    noteCut(level, owner, mob);
+                }
             }
             return true;
         } catch (Throwable t) {
@@ -1117,64 +1959,56 @@ public class GenericSparringMob extends Monster {
     private static final long UNTIED_AGAIN = 20L;
     private static final int UNTIED_RENEW = 5;
     private static final int UNSEATED_LIMIT = 2;
-    private int unseated;
-    /** Times it was put back, and what the last pass saw of that and of the ticks that ran. */
-    private int reseats;
-    private int reseatsBefore;
-    private int ranAtPass;
-    private int ranInRow;
     private static final int SOUND_AGAIN = 10;
     private static final int WORN_LIMIT = 5;
     private static final long WORN_PAUSE = 20L;
-    private int putBackInRow;
-    private int judgedAt = Integer.MIN_VALUE;
 
     /** True when putting this body back leads to nothing: it is out again before it can tick. */
     private boolean beyondRepair(ServerLevel level, SlotRecord rec) {
         int tick = level.getServer().getTickCount();
-        if (tick == this.judgedAt) {
+        if (tick == this.notes().judgedAt) {
             return false; // the ledger passes several times in a tick, the body ticks once
         }
-        this.judgedAt = tick;
-        boolean ran = this.ranTicks != this.ranAtPass;
-        boolean putBack = this.reseats != this.reseatsBefore;
-        this.ranAtPass = this.ranTicks;
-        this.reseatsBefore = this.reseats;
-        this.ranInRow = ran && !putBack ? this.ranInRow + 1 : 0;
-        this.putBackInRow = disowned() ? this.putBackInRow + 1 : 0;
-        if (this.putBackInRow >= WORN_LIMIT && tick - rec.wornAt > WORN_PAUSE
+        this.notes().judgedAt = tick;
+        boolean ran = this.ranTicks != this.notes().ranAtPass;
+        boolean putBack = this.notes().reseats != this.notes().reseatsBefore;
+        this.notes().ranAtPass = this.ranTicks;
+        this.notes().reseatsBefore = this.notes().reseats;
+        this.notes().ranInRow = ran && !putBack ? this.notes().ranInRow + 1 : 0;
+        this.notes().putBackInRow = disowned() ? this.notes().putBackInRow + 1 : 0;
+        if (this.notes().putBackInRow >= WORN_LIMIT && tick - rec.wornAt > WORN_PAUSE
                 && mayReviveAt(level, rec) && !DeathRegistry.contains(this)) {
             rec.wornAt = tick;
             return true; // for everyone else this very body is gone, whatever is done for it
         }
-        if (ran && this.ranInRow < SOUND_AGAIN) {
+        if (ran && this.notes().ranInRow < SOUND_AGAIN) {
             return false; // a tick now and then does not make it sound
         }
         if (ran || level.players().isEmpty() || !mayReviveAt(level, rec) || DeathRegistry.contains(this)
                 || this.ranTicks == 0 && !closedDoor) {
-            this.unseated = 0;
+            this.notes().unseated = 0;
             return false;
         }
         if (putBack || !registeredExactly(level, this) || !sanePosition(this.getX(), this.getY(), this.getZ())) {
-            this.unseated++;
+            this.notes().unseated++;
         }
-        return this.unseated >= UNSEATED_LIMIT;
+        return this.notes().unseated >= UNSEATED_LIMIT;
     }
-    private long untiedAt = Long.MIN_VALUE / 2;
-    private int untiedTimes;
 
     /** Gives a body that is in no list at the moment a UUID nobody has noted down. */
     private static void renewIdentity(ServerLevel level, SlotRecord rec, GenericSparringMob mob) {
         java.util.UUID old = mob.getUUID();
-        java.util.UUID made;
-        do {
-            made = managedUuid(rec.id, GLOBAL_GEN.incrementAndGet());
-        } while (uuidInUse(level, made, mob));
+        java.util.UUID made = managedUuid(rec.id, GLOBAL_GEN().incrementAndGet());
+        renewIdentity(level, rec, mob, old, made);
+    }
+
+    private static void renewIdentity(ServerLevel level, SlotRecord rec, GenericSparringMob mob,
+                                      java.util.UUID old, java.util.UUID made) {
         var manager = com.hmbre.util.LevelAccess.entities(level);
         manager.knownUuids.remove(old);
         manager.visibleEntityStorage.byUuid.remove(old);
         level.getChunkSource().removeEntity(mob);
-        mob.setUUID(made);
+        mob.byOwnHand(() -> mob.setUUID(made));
         synchronized (rec) {
             linkBody(rec, mob);
         }
@@ -1210,10 +2044,15 @@ public class GenericSparringMob extends Monster {
      */
     private static boolean prepareSelfDriven(ServerLevel level, GenericSparringMob mob, long now) {
         if (mob.managedEnded) {
-            LIVE.remove(mob);
+            LIVE().remove(mob);
             return false;
         }
-        SlotRecord mine = mob.recordId > 0L ? LEDGER.get(mob.recordId) : null;
+        unmask(mob);
+        SlotRecord mine = mob.recordId > 0L ? LEDGER().get(mob.recordId) : null;
+        if (mine != null && mine.body == mob && mine.outside) {
+            keepOutside(level, mine, mob);
+            return false;
+        }
         if (mine != null && mine.body == mob && mob.ranTicks == 0 && mob.removalReason != null
                 && !closedDoor && !unloadLike(mob.removalReason) && !unwanted(mob)
                 && (untied(mob) || !registeredExactly(level, mob))) {
@@ -1222,18 +2061,19 @@ public class GenericSparringMob extends Monster {
             com.hmbre.kill.CompleteRemover.remove(level, mob);
             return false;
         }
-        if (mob.recordId > 0L && Long.valueOf(mob.recordNonce).equals(ENDED.get(mob.recordId))) {
+        if (mob.recordId > 0L && Long.valueOf(mob.recordNonce).equals(ENDED().get(mob.recordId))) {
             discardSelfDriven(level, mob);
             return false;
         }
         if (unloadLike(mob.removalReason)) {
             // Left with its chunk (the saved copy takes over when it loads), or an erase that
             // pretends to be an unload. The revive gate tells them apart: it needs a loaded chunk.
-            LIVE.remove(mob);
-            for (SlotRecord rec : LEDGER.values()) {
+            LIVE().remove(mob);
+            for (SlotRecord rec : LEDGER().values()) {
                 synchronized (rec) {
                     if (rec.body == mob) {
                         rec.body = null;
+                        tellBodyless(rec, 2);
                         rec.pending = true;
                         rec.nextSpawnAt = now;
                         rec.lifecycle = STATE_RECOVERING;
@@ -1251,7 +2091,7 @@ public class GenericSparringMob extends Monster {
             return false;
         }
         reseatSelfDriven(level, mob);
-        SlotRecord rec = mob.recordId > 0L ? LEDGER.get(mob.recordId) : null;
+        SlotRecord rec = mob.recordId > 0L ? LEDGER().get(mob.recordId) : null;
         boolean owned = rec != null && rec.body == mob;
         if (owned && mob.beyondRepair(level, rec)) {
             // whatever is written to it is refused or undone: this body is lost, the next one is not
@@ -1262,11 +2102,11 @@ public class GenericSparringMob extends Monster {
         if (!owned && (!registeredExactly(level, mob) || DeathRegistry.contains(mob))) {
             // never joined the level, or already replaced: not a body to take care of
             boolean owner = false;
-            for (SlotRecord cand : LEDGER.values()) {
+            for (SlotRecord cand : LEDGER().values()) {
                 owner |= cand.body == mob;
             }
             if (!owner) {
-                LIVE.remove(mob);
+                LIVE().remove(mob);
                 return false;
             }
         }
@@ -1304,7 +2144,7 @@ public class GenericSparringMob extends Monster {
 
     private static void discardSelfDriven(ServerLevel level, GenericSparringMob mob) {
         mob.managedEnded = true;
-        LIVE.remove(mob);
+        LIVE().remove(mob);
         if (registeredExactly(level, mob)) {
             com.hmbre.kill.CompleteRemover.remove(level, mob);
         }
@@ -1312,7 +2152,7 @@ public class GenericSparringMob extends Monster {
 
     /** A body that is somebody of its own stands in the world, or is about to again. */
     public static boolean anySelfDriven() {
-        for (SlotRecord rec : LEDGER.values()) {
+        for (SlotRecord rec : LEDGER().values()) {
             if (rec.selfDriven) {
                 return true;
             }
@@ -1323,12 +2163,24 @@ public class GenericSparringMob extends Monster {
     /** Records counted against the cap. */
     private static int benchRecords() {
         int n = 0;
-        for (SlotRecord rec : LEDGER.values()) {
+        for (SlotRecord rec : LEDGER().values()) {
             if (!rec.selfDriven) {
                 n++;
             }
         }
         return n;
+    }
+
+    /** A body in pieces must not break the saving of the world. */
+    private net.minecraft.nbt.CompoundTag saved(net.minecraft.nbt.CompoundTag tag) {
+        for (int i = 0; selfDriven() && i < 3; i++) {
+            try {
+                return super.saveWithoutId(tag);
+            } catch (RuntimeException e) {
+                mendIfBroken();
+            }
+        }
+        return super.saveWithoutId(tag);
     }
 
     /**
@@ -1341,7 +2193,7 @@ public class GenericSparringMob extends Monster {
      */
     @Override
     public net.minecraft.nbt.CompoundTag saveWithoutId(net.minecraft.nbt.CompoundTag tag) {
-        net.minecraft.nbt.CompoundTag out = super.saveWithoutId(tag);
+        net.minecraft.nbt.CompoundTag out = saved(tag);
         if (this.recordId > 0L && !this.level().isClientSide) {
             out.putLong("HMBRecId", this.recordId);
             if (selfDriven()) {
@@ -1364,6 +2216,9 @@ public class GenericSparringMob extends Monster {
 
     @Override
     public void readAdditionalSaveData(net.minecraft.nbt.CompoundTag tag) {
+        if (isForeignDeed()) {
+            return;
+        }
         super.readAdditionalSaveData(tag);
         if (this.level().isClientSide || this.visualProxy) {
             return;
@@ -1385,7 +2240,7 @@ public class GenericSparringMob extends Monster {
             this.staleDiskCopy = true;
             return;
         }
-        SlotRecord rec = LEDGER.get(saved);
+        SlotRecord rec = LEDGER().get(saved);
         if (rec == null) {
             // Cross-session identity comes from the agent-side VerifySlab store, NOT from entity
             // NBT: verify bodies must never be on disk in the first place (shouldBeSaved=false).
@@ -1398,13 +2253,14 @@ public class GenericSparringMob extends Monster {
             rec.level = (ServerLevel) this.level();
             rec.type = (EntityType<GenericSparringMob>) this.getType();
             rec.body = null;
+            tellBodyless(rec, 3);
             rec.nextSpawnAt = 0L;
-            LEDGER.put(saved, rec);
-            RECORD_IDS.accumulateAndGet(saved, Math::max);
+            LEDGER().put(saved, rec);
+            RECORD_IDS().atLeast(saved);
             SlotRecord junk = this.recordId > 0L && this.recordId != saved
-                    ? LEDGER.get(this.recordId) : null;
+                    ? LEDGER().get(this.recordId) : null;
             if (junk != null && junk.body == this) {
-                LEDGER.remove(this.recordId);
+                LEDGER().remove(this.recordId);
             }
             this.recordId = saved;
             this.staleDiskCopy = true;
@@ -1417,33 +2273,21 @@ public class GenericSparringMob extends Monster {
         // reviving. The copy is garbage here; remove its constructor junk record immediately so
         // no phantom record lingers until the 30s sweep.
         SlotRecord junk2 = this.recordId > 0L && this.recordId != saved
-                ? LEDGER.get(this.recordId) : null;
+                ? LEDGER().get(this.recordId) : null;
         if (junk2 != null && junk2.body == this) {
-            LEDGER.remove(this.recordId);
+            LEDGER().remove(this.recordId);
         }
         this.recordId = saved;
         this.staleDiskCopy = true;
     }
 
     /**
-     * Extracts the Managed ID that {@link #managedUuid} encoded into a generation UUID: the high
-     * 16 bits are the HMB marker, the low 48 bits the Managed ID. Returns 0 for any foreign UUID
+     * Extracts the Managed ID that {@link #managedUuid} encoded into a generation UUID.
+     * Returns 0 for any foreign UUID
      * (a never-died dummy keeps its original random UUID and is its own new identity).
      */
     private static long managedIdOf(java.util.UUID uuid) {
-        if (uuid == null) {
-            return 0L;
-        }
-        long hi = uuid.getMostSignificantBits();
-        long lo = uuid.getLeastSignificantBits();
-        // The marker "HMBR" (0x484D4252) occupies the TOP 32 bits, so the mask must cover 32 bits
-        // (this was 0xFFFF...0000: a 16-bit mask that NEVER matched, so every managed UUID decoded
-        // to id 0). The generation bit lives in the sign bit of `lo`, so a valid generation UUID has
-        // lo < 0; anything else is foreign.
-        if ((hi & 0xFFFFFFFF00000000L) != 0x484D425200000000L || lo >= 0L) {
-            return 0L;
-        }
-        return hi & 0x00000000FFFFFFFFL;
+        return com.hmbre.agent.BodyIds.record(uuid);
     }
 
     /** The stable logical identity (Managed ID) of this dummy, constant across revivals. */
@@ -1460,6 +2304,11 @@ public class GenericSparringMob extends Monster {
                 .add(Attributes.KNOCKBACK_RESISTANCE, 1.0D)
                 .add(Attributes.MOVEMENT_SPEED, 0.3D)
                 .add(Attributes.FOLLOW_RANGE, 48.0D);
+    }
+
+    /** Counts as a tick although the ordinary one is left out. */
+    protected final void skipTick() {
+        this.ranTicks++;
     }
 
     @Override
@@ -1647,7 +2496,7 @@ public class GenericSparringMob extends Monster {
 
     /** True when the in-memory view has fewer records than the durable canonical store. */
     private static boolean viewNeedsHeal() {
-        return LEDGER.size() < com.hmbre.agent.VerifySlab.count;
+        return LEDGER().size() < com.hmbre.agent.VerifySlab.count();
     }
 
     /** L6: ServerLevel.tick HEAD (event-free). Un-poison bodies before vanilla walks the tick list. */
@@ -1688,7 +2537,7 @@ public class GenericSparringMob extends Monster {
             if (iterated == list.active) {
                 return; // never mutate the map currently being iterated
             }
-            for (GenericSparringMob mob : LIVE) {
+            for (GenericSparringMob mob : LIVE()) {
                 if (mob.level() != level || mob.isRemoved()) {
                     continue;
                 }
@@ -1763,7 +2612,23 @@ public class GenericSparringMob extends Monster {
         return x == 0.0D && y == 0.0D && z == 0.0D;
     }
 
+    /**
+     * The end of a tick of its own that began at this place. Farther than a body can go in one is
+     * not its own way, whoever it was that moved it on the way.
+     */
+    protected final void ownStep(double x, double y, double z) {
+        if (this.ownJump || nearby(x, y, z)) {
+            this.ownJump = false;
+            return;
+        }
+        setPos(x, y, z);
+        setDeltaMovement(net.minecraft.world.phys.Vec3.ZERO);
+    }
+
     private void adoptSafePosition(double x, double y, double z) {
+        if (selfDriven() && !OwnHand.called()) {
+            return;
+        }
         safeX = x;
         safeY = y;
         safeZ = z;
@@ -1839,6 +2704,9 @@ public class GenericSparringMob extends Monster {
      * prev == current and delta == 0 keeps the "anomaly / large-move" detection from firing.
      */
     private void writePosDirect(double x, double y, double z) {
+        if (selfDriven() && !OwnHand.called()) {
+            return;
+        }
         if (!POS_FIELDS_LOOKED_UP) {
             synchronized (GenericSparringMob.class) {
                 if (!POS_FIELDS_LOOKED_UP) {
@@ -1896,14 +2764,16 @@ public class GenericSparringMob extends Monster {
         if (!hasSafePos) {
             return;
         }
-        com.hmbre.agent.BodyGuard.pushPosBypass();
-        try {
-            this.setPos(safeX, safeY, safeZ);
-        } finally {
-            com.hmbre.agent.BodyGuard.popPosBypass();
-        }
-        this.setYRot(safeYRot);
-        this.setXRot(safeXRot);
+        byOwnHand(() -> {
+            com.hmbre.agent.BodyGuard.pushPosBypass();
+            try {
+                this.setPos(safeX, safeY, safeZ);
+            } finally {
+                com.hmbre.agent.BodyGuard.popPosBypass();
+            }
+            this.setYRot(safeYRot);
+            this.setXRot(safeXRot);
+        });
     }
 
     /**
@@ -1994,7 +2864,7 @@ public class GenericSparringMob extends Monster {
      * and linked, so the body can always be revived.
      */
     private static SlotRecord ensureRecord(ServerLevel level, GenericSparringMob mob) {
-        SlotRecord rec = mob.recordId > 0L ? LEDGER.get(mob.recordId) : null;
+        SlotRecord rec = mob.recordId > 0L ? LEDGER().get(mob.recordId) : null;
         if (rec != null && (!mob.selfDriven() || rec.body == mob || rec.nonce == mob.recordNonce)) {
             return rec;
         }
@@ -2008,7 +2878,7 @@ public class GenericSparringMob extends Monster {
         // every second). If a record ALREADY owns this exact body, re-link instead of creating a
         // new logical dummy. Without this every corruption added a phantom record - observed 108
         // records/proxies all following the player, and the true record left orphaned.
-        for (SlotRecord cand : LEDGER.values()) {
+        for (SlotRecord cand : LEDGER().values()) {
             synchronized (cand) {
                 if (cand.body == mob) {
                     mob.recordId = cand.id;
@@ -2022,9 +2892,9 @@ public class GenericSparringMob extends Monster {
         rec = new SlotRecord();
         if (mob.selfDriven() && !idTaken && mob.recordNonce != 0L && mob.recordId > 0L) {
             rec.id = mob.recordId; // loaded with its world, but the ledger file is gone
-            RECORD_IDS.accumulateAndGet(rec.id, Math::max);
+            RECORD_IDS().atLeast(rec.id);
         } else {
-            rec.id = RECORD_IDS.incrementAndGet();
+            rec.id = RECORD_IDS().incrementAndGet();
             mob.recordNonce = 0L;
         }
         rec.level = level;
@@ -2040,7 +2910,7 @@ public class GenericSparringMob extends Monster {
             rec.xRot = mob.safeXRot;
         }
         mob.recordId = rec.id;
-        LEDGER.put(rec.id, rec);
+        LEDGER().put(rec.id, rec);
         return rec;
     }
 
@@ -2069,8 +2939,11 @@ public class GenericSparringMob extends Monster {
      * at it, and a live body is placed there. So movement no longer stops when the body is attacked.
      */
     /** Guards against advancing the ledger twice in one server tick (Forge event + agent hook). */
-    private static final java.util.Map<ServerLevel, Long> LAST_MOVE_NANOS =
-            new java.util.concurrent.ConcurrentHashMap<>();
+    private static final long LAST_MOVE_NANOS_AT = Shelf.lay();
+
+    private static Shelf<ServerLevel, Long> LAST_MOVE_NANOS() {
+        return new Shelf<>(LAST_MOVE_NANOS_AT);
+    }
 
     /** The level the logical dummy belongs to: the level the nearest player is in. */
     private static ServerLevel homeLevelNear(ServerLevel ticked, double x, double y, double z) {
@@ -2117,6 +2990,7 @@ public class GenericSparringMob extends Monster {
             id = rec.id;
             if (discarded) {
                 rec.body = null;
+                tellBodyless(rec, 4);
                 rec.pending = true;
                 rec.nextSpawnAt = 0L;
                 rec.lifecycle = STATE_RECOVERING;
@@ -2131,7 +3005,7 @@ public class GenericSparringMob extends Monster {
                 } catch (Throwable ignored) {
                 }
             }
-            LIVE.remove(body);
+            LIVE().remove(body);
         }
     }
 
@@ -2139,13 +3013,13 @@ public class GenericSparringMob extends Monster {
         // NANOTIME, never game time: a boss that freezes or rewinds the world clock ("Silence")
         // made the old game-time guard skip every tick forever - the ledger froze completely.
         long nowNanos = System.nanoTime();
-        Long prev = LAST_MOVE_NANOS.get(level);
+        Long prev = LAST_MOVE_NANOS().get(level);
         if (prev != null && nowNanos - prev.longValue() >= 0L
                 && nowNanos - prev.longValue() < 2_000_000L) {
             return;
         }
-        LAST_MOVE_NANOS.put(level, nowNanos);
-        HMB_TICK.incrementAndGet();
+        LAST_MOVE_NANOS().put(level, nowNanos);
+        HMB_TICK().incrementAndGet();
         com.hmbre.agent.VerifySlab.heartbeat();
         // First contact: point the durable store at the world directory so its disk replica can
         // survive a full in-JVM wipe (Ledger.md ﾂｧ3).
@@ -2157,7 +3031,7 @@ public class GenericSparringMob extends Monster {
         restoreLedger(level);
         // Re-attach bodies that survived a LIVE wipe (the attack clears the Sets, not the world).
         selfHealBodies(level);
-        if (LEDGER.isEmpty()) {
+        if (LEDGER().isEmpty()) {
             return;
         }
         int recs = 0;
@@ -2167,7 +3041,7 @@ public class GenericSparringMob extends Monster {
         int skippedTarget = 0;
         int skippedClose = 0;
         double lastDist = -1.0D;
-        for (SlotRecord rec : LEDGER.values()) {
+        for (SlotRecord rec : LEDGER().values()) {
             recs++;
             if (rec == null) {
                 skippedLevel++;
@@ -2279,7 +3153,7 @@ public class GenericSparringMob extends Monster {
     private static void snapshotLedger() {
         try {
             int n = 0;
-            for (SlotRecord rec : LEDGER.values()) {
+            for (SlotRecord rec : LEDGER().values()) {
                 if (rec == null || n >= com.hmbre.agent.VerifySlab.CAPACITY) {
                     continue;
                 }
@@ -2297,17 +3171,17 @@ public class GenericSparringMob extends Monster {
                         rec.dimKeyCache = rec.level.dimension().location().toString();
                     }
                     int base = n * com.hmbre.agent.VerifySlab.ROW;
-                    com.hmbre.agent.VerifySlab.DATA[base] = rec.id;
-                    com.hmbre.agent.VerifySlab.DATA[base + 1] = Double.doubleToRawLongBits(rec.x);
-                    com.hmbre.agent.VerifySlab.DATA[base + 2] = Double.doubleToRawLongBits(rec.y);
-                    com.hmbre.agent.VerifySlab.DATA[base + 3] = Double.doubleToRawLongBits(rec.z);
-                    com.hmbre.agent.VerifySlab.DATA[base + 4] = Float.floatToRawIntBits(rec.yRot);
-                    com.hmbre.agent.VerifySlab.DATA[base + 5] = Float.floatToRawIntBits(rec.xRot);
-                    com.hmbre.agent.VerifySlab.DATA[base + 6] = (rec.pending ? 1L : 0L)
+                    com.hmbre.agent.VerifySlab.data()[base] = rec.id;
+                    com.hmbre.agent.VerifySlab.data()[base + 1] = Double.doubleToRawLongBits(rec.x);
+                    com.hmbre.agent.VerifySlab.data()[base + 2] = Double.doubleToRawLongBits(rec.y);
+                    com.hmbre.agent.VerifySlab.data()[base + 3] = Double.doubleToRawLongBits(rec.z);
+                    com.hmbre.agent.VerifySlab.data()[base + 4] = Float.floatToRawIntBits(rec.yRot);
+                    com.hmbre.agent.VerifySlab.data()[base + 5] = Float.floatToRawIntBits(rec.xRot);
+                    com.hmbre.agent.VerifySlab.data()[base + 6] = (rec.pending ? 1L : 0L)
                             | (rec.selfDriven ? 2L : 0L);
-                    com.hmbre.agent.VerifySlab.STATE[n] = rec.selfDriven ? packState(rec) : null;
-                    com.hmbre.agent.VerifySlab.DIM[n] = rec.dimKeyCache;
-                    com.hmbre.agent.VerifySlab.TYPE[n] = rec.typeIdCache;
+                    com.hmbre.agent.VerifySlab.state()[n] = rec.selfDriven ? packState(rec) : null;
+                    com.hmbre.agent.VerifySlab.dim()[n] = rec.dimKeyCache;
+                    com.hmbre.agent.VerifySlab.type()[n] = rec.typeIdCache;
                     // Keep the body reference in a plain Object[] (not a Collection), so the
                     // "clear every static collection" attack cannot erase the ability to re-link.
                     // NOTE: do NOT filter on isRemoved() here. An attacker writes the
@@ -2320,7 +3194,7 @@ public class GenericSparringMob extends Monster {
                     // a RANDOM uuid, so this string is the only identity that survives a wipe or a
                     // restart. Also keep it fresh from rec.bodyUuid when body is null.
                     java.util.UUID bu = b != null ? b.getUUID() : rec.bodyUuid;
-                    com.hmbre.agent.VerifySlab.BODY_UUID[n] = bu == null ? null : bu.toString();
+                    com.hmbre.agent.VerifySlab.bodyUuid()[n] = bu == null ? null : bu.toString();
                     n++;
                 }
             }
@@ -2365,7 +3239,7 @@ public class GenericSparringMob extends Monster {
 
     /** Records a LEGITIMATE deletion so the durable store accepts a shrinking snapshot. */
     private static void noteLegitDeletion() {
-        com.hmbre.agent.VerifySlab.deletions++;
+        com.hmbre.agent.VerifySlab.noteDeletion();
     }
 
     private static volatile boolean ledgerDiskConfigured;
@@ -2384,6 +3258,7 @@ public class GenericSparringMob extends Monster {
                 return;
             }
             com.hmbre.agent.VerifySlab.setDiskPath(new java.io.File(dir, "verify-ledger.bin").getAbsolutePath());
+            com.hmbre.agent.VerifySlab.reopen(level.getGameTime());
             ledgerDiskConfigured = true;
         } catch (Throwable ignored) {
         }
@@ -2398,7 +3273,7 @@ public class GenericSparringMob extends Monster {
      * of the body is exactly where it stands). Never spawns a second body.
      */
     private static void selfHealBodies(ServerLevel level) {
-        long t = HMB_TICK.get();
+        long t = HMB_TICK().get();
         if (t - lastSelfHealTick < 20L) {
             return;
         }
@@ -2435,11 +3310,11 @@ public class GenericSparringMob extends Monster {
                 if (m.selfDriven()) {
                     if (!m.managedEnded && !m.isVisualProxy() && registeredExactly(level, m)
                             && !DeathRegistry.contains(m)) {
-                        LIVE.add(m); // reassert links it to its record
+                        LIVE().add(m); // reassert links it to its record
                     }
                     continue;
                 }
-                if (m.level() != level || m.isRemoved() || m.isVisualProxy() || LIVE.contains(m)) {
+                if (m.level() != level || m.isRemoved() || m.isVisualProxy() || LIVE().contains(m)) {
                     continue;
                 }
                 if (!m.hasSafePos) {
@@ -2452,7 +3327,7 @@ public class GenericSparringMob extends Monster {
                 }
                 SlotRecord rec = null;
                 if (m.recordId > 0L) {
-                    SlotRecord byId = LEDGER.get(m.recordId);
+                    SlotRecord byId = LEDGER().get(m.recordId);
                     if (byId != null && byId.body == null) {
                         rec = byId;
                     }
@@ -2463,7 +3338,7 @@ public class GenericSparringMob extends Monster {
                     // without trusting the (corruptible) recordId field.
                     long uuidId = managedIdOf(m.getUUID());
                     if (uuidId > 0L) {
-                        SlotRecord byUuid = LEDGER.get(uuidId);
+                        SlotRecord byUuid = LEDGER().get(uuidId);
                         if (byUuid != null && byUuid.body == null) {
                             rec = byUuid;
                         }
@@ -2472,7 +3347,7 @@ public class GenericSparringMob extends Monster {
                 if (rec == null) {
                     // Positional reattachment: a bodyless record of the same type, in the same
                     // level, within 16 blocks of the body - that IS this body's logical dummy.
-                    for (SlotRecord cand : LEDGER.values()) {
+                    for (SlotRecord cand : LEDGER().values()) {
                         if (cand.body != null || cand.level != level || cand.type != m.getType()) {
                             continue;
                         }
@@ -2495,7 +3370,7 @@ public class GenericSparringMob extends Monster {
                     rec.nextSpawnAt = 0L;
                     rec.updateNumber++;
                 }
-                LIVE.add(m);
+                LIVE().add(m);
                 healed++;
             }
         } catch (Throwable ignored) {
@@ -2508,7 +3383,7 @@ public class GenericSparringMob extends Monster {
      */
     private static void restoreLedger(ServerLevel level) {
         try {
-            int count = com.hmbre.agent.VerifySlab.count;
+            int count = com.hmbre.agent.VerifySlab.count();
             if (count <= 0 || count > com.hmbre.agent.VerifySlab.CAPACITY) {
                 return;
             }
@@ -2522,16 +3397,16 @@ public class GenericSparringMob extends Monster {
             net.minecraft.server.MinecraftServer srv = level.getServer();
             for (int i = 0; i < count; i++) {
                 int base = i * com.hmbre.agent.VerifySlab.ROW;
-                long id = com.hmbre.agent.VerifySlab.DATA[base];
-                if (id <= 0L || LEDGER.containsKey(id) || ENDED.containsKey(id)) {
+                long id = com.hmbre.agent.VerifySlab.data()[base];
+                if (id <= 0L || LEDGER().containsKey(id) || ENDED().containsKey(id)) {
                     continue;
                 }
-                boolean rowSelfDriven = (com.hmbre.agent.VerifySlab.DATA[base + 6] & 2L) != 0L;
+                boolean rowSelfDriven = (com.hmbre.agent.VerifySlab.data()[base + 6] & 2L) != 0L;
                 if (!rowSelfDriven && benchRecords() >= MAX_RECORDS) {
                     continue;
                 }
-                String typeId = com.hmbre.agent.VerifySlab.TYPE[i];
-                String dimKey = com.hmbre.agent.VerifySlab.DIM[i];
+                String typeId = com.hmbre.agent.VerifySlab.type()[i];
+                String dimKey = com.hmbre.agent.VerifySlab.dim()[i];
                 if (typeId == null || dimKey == null || srv == null) {
                     continue;
                 }
@@ -2545,8 +3420,7 @@ public class GenericSparringMob extends Monster {
                 if (home == null) {
                     home = level;
                 }
-                EntityType<?> t = net.minecraft.core.registries.BuiltInRegistries.ENTITY_TYPE
-                        .get(net.minecraft.resources.ResourceLocation.tryParse(typeId));
+                EntityType<?> t = Kinds.byId(typeId);
                 if (t == null) {
                     // The slab is written by us, so the id is trusted to name a dummy type; only
                     // "not registered (yet)" can happen here.
@@ -2558,14 +3432,14 @@ public class GenericSparringMob extends Monster {
                 rec.id = id;
                 rec.level = home;
                 rec.type = type;
-                rec.x = Double.longBitsToDouble(com.hmbre.agent.VerifySlab.DATA[base + 1]);
-                rec.y = Double.longBitsToDouble(com.hmbre.agent.VerifySlab.DATA[base + 2]);
-                rec.z = Double.longBitsToDouble(com.hmbre.agent.VerifySlab.DATA[base + 3]);
-                rec.yRot = Float.intBitsToFloat((int) com.hmbre.agent.VerifySlab.DATA[base + 4]);
-                rec.xRot = Float.intBitsToFloat((int) com.hmbre.agent.VerifySlab.DATA[base + 5]);
+                rec.x = Double.longBitsToDouble(com.hmbre.agent.VerifySlab.data()[base + 1]);
+                rec.y = Double.longBitsToDouble(com.hmbre.agent.VerifySlab.data()[base + 2]);
+                rec.z = Double.longBitsToDouble(com.hmbre.agent.VerifySlab.data()[base + 3]);
+                rec.yRot = Float.intBitsToFloat((int) com.hmbre.agent.VerifySlab.data()[base + 4]);
+                rec.xRot = Float.intBitsToFloat((int) com.hmbre.agent.VerifySlab.data()[base + 5]);
                 rec.selfDriven = rowSelfDriven;
                 if (rowSelfDriven) {
-                    unpackState(rec, com.hmbre.agent.VerifySlab.STATE[i]);
+                    unpackState(rec, com.hmbre.agent.VerifySlab.state()[i]);
                 }
                 // Re-link to the live body recorded in the slab FIRST. The body is a plain Object[]
                 // entry, so it survived the attack that wiped both LEDGER and LIVE. Without this
@@ -2583,7 +3457,7 @@ public class GenericSparringMob extends Monster {
                     survivor = sb; // cut out of the level as well: it is put back where it was
                 }
                 if (survivor == null) {
-                    String uuidStr = com.hmbre.agent.VerifySlab.BODY_UUID[i];
+                    String uuidStr = com.hmbre.agent.VerifySlab.bodyUuid()[i];
                     if (uuidStr != null && !uuidStr.isEmpty()) {
                         try {
                             survivor = findBodyByUuid(home, java.util.UUID.fromString(uuidStr));
@@ -2605,7 +3479,7 @@ public class GenericSparringMob extends Monster {
                 if (survivor != null) {
                     linkBody(rec, survivor);
                     rec.retryCount = 0;
-                    LIVE.add(survivor);
+                    LIVE().add(survivor);
                     try {
                         survivor.repair();
                     } catch (Throwable ignored) {
@@ -2625,11 +3499,11 @@ public class GenericSparringMob extends Monster {
                             rec.previous = sb;
                         }
                         rec.pending = true;
-                        retryNow(rec, HMB_TICK.get());
+                        retryNow(rec, HMB_TICK().get());
                     }
                 }
-                LEDGER.put(id, rec);
-                RECORD_IDS.accumulateAndGet(id, Math::max);
+                LEDGER().put(id, rec);
+                RECORD_IDS().atLeast(id);
             }
         } catch (Throwable ignored) {
         }
@@ -2640,7 +3514,7 @@ public class GenericSparringMob extends Monster {
             return;
         }
         long now = System.nanoTime();
-        for (GenericSparringMob mob : LIVE) {
+        for (GenericSparringMob mob : LIVE()) {
             if (mob.level().isClientSide || mob.isRemoved()) {
                 continue;
             }
@@ -2654,11 +3528,13 @@ public class GenericSparringMob extends Monster {
     }
 
     public static void pretick(ServerLevel level) {
-        for (GenericSparringMob mob : LIVE) {
+        setAllRight();
+        for (GenericSparringMob mob : LIVE()) {
             if (mob.level() != level || DeathRegistry.contains(mob)) {
                 continue;
             }
             if (mob.selfDriven()) {
+                unmask(mob);
                 if (mob.removalReason == null || !unloadLike(mob.removalReason)) {
                     // Here and not in the body's own tick: with canUpdate cleared that never comes.
                     clearMixinHaltFlags(mob);
@@ -2703,7 +3579,7 @@ public class GenericSparringMob extends Monster {
                 if (!(o instanceof GenericSparringMob mob) || mob.level() != level) {
                     continue;
                 }
-                if (LIVE.contains(mob)) {
+                if (LIVE().contains(mob)) {
                     mob.repair(); // restore attributes/health/poison before it is activated
                 } else {
                     passive.remove(mob.getId()); // ghost of a replaced body: stop the leak
@@ -2813,7 +3689,7 @@ public class GenericSparringMob extends Monster {
 
     /** The server-side body with the same UUID in the same dimension, if any. */
     private GenericSparringMob serverTwin() {
-        for (GenericSparringMob m : LIVE) {
+        for (GenericSparringMob m : LIVE()) {
             if (!m.level().isClientSide
                     && m.getUUID().equals(this.getUUID())
                     && m.level().dimension().equals(this.level().dimension())) {
@@ -2836,9 +3712,9 @@ public class GenericSparringMob extends Monster {
         int dropped = 0;
         try {
             // 1) Records: keep the newest MAX_RECORDS ids.
-            if (LEDGER.size() > MAX_RECORDS && benchRecords() > MAX_RECORDS) {
+            if (LEDGER().size() > MAX_RECORDS && benchRecords() > MAX_RECORDS) {
                 java.util.List<Long> ids = new java.util.ArrayList<>();
-                for (SlotRecord rec : LEDGER.values()) {
+                for (SlotRecord rec : LEDGER().values()) {
                     if (!rec.selfDriven) {
                         ids.add(rec.id);
                     }
@@ -2846,11 +3722,12 @@ public class GenericSparringMob extends Monster {
                 ids.sort(java.util.Comparator.naturalOrder());
                 int surplus = ids.size() - MAX_RECORDS;
                 for (int i = 0; i < surplus && i < ids.size(); i++) {
-                    SlotRecord rec = LEDGER.remove(ids.get(i));
+                    SlotRecord rec = LEDGER().remove(ids.get(i));
                     if (rec != null) {
                         dropped++;
                         synchronized (rec) {
                             rec.body = null;
+                            tellBodyless(rec, 5);
                         }
                     }
                 }
@@ -2868,7 +3745,7 @@ public class GenericSparringMob extends Monster {
                 int surplus = bodies.size() - MAX_BODIES;
                 for (int i = 0; i < surplus; i++) {
                     GenericSparringMob victim = bodies.get(i);
-                    LIVE.remove(victim);
+                    LIVE().remove(victim);
                     try {
                         com.hmbre.kill.CompleteRemover.remove(level, victim);
                     } catch (Throwable ignored) {
@@ -2903,7 +3780,7 @@ public class GenericSparringMob extends Monster {
             return;
         }
         try {
-            for (SlotRecord rec : LEDGER.values()) {
+            for (SlotRecord rec : LEDGER().values()) {
                 if (rec.level == level || rec.level == null) {
                     if (rec.level == null) {
                         synchronized (rec) {
@@ -2933,7 +3810,8 @@ public class GenericSparringMob extends Monster {
     }
 
     private static void reassertInternal(ServerLevel level) {
-        long now = HMB_TICK.get();
+        setAllRight();
+        long now = HMB_TICK().get();
         // Re-bind records whose cached level reference is stale (a chunk save/load, a GameTest
         // structure teardown, or a level re-creation gives a NEW ServerLevel object for the SAME
         // dimension). The revive loop keys off `rec.level != level`, so a stale reference made the
@@ -2947,14 +3825,14 @@ public class GenericSparringMob extends Monster {
         // production "hidden kill" deadlock. LIVE is OUR registry; rebuild it from the ledger
         // every tick. The associated zombie/gone logic below then heals or purges as usual.
         try {
-            for (SlotRecord rec : LEDGER.values()) {
+            for (SlotRecord rec : LEDGER().values()) {
                 GenericSparringMob owned;
                 synchronized (rec) {
                     owned = rec.body;
                 }
                 if (owned != null && owned.level() == level
-                        && !owned.isVisualProxy() && !LIVE.contains(owned)) {
-                    LIVE.add(owned);
+                        && !owned.isVisualProxy() && !LIVE().contains(owned)) {
+                    LIVE().add(owned);
                 }
                 if (owned != null && owned.level() == level && !owned.isVisualProxy()) {
                     com.hmbre.util.ProtectedIds.add(owned.getUUID());
@@ -2967,7 +3845,7 @@ public class GenericSparringMob extends Monster {
         } catch (Throwable ignored) {
         }
         boolean anyLive = false;
-        for (GenericSparringMob mob : LIVE) {
+        for (GenericSparringMob mob : LIVE()) {
             if (mob.level() != level) {
                 continue;
             }
@@ -2979,12 +3857,12 @@ public class GenericSparringMob extends Monster {
                 // record dead - the record's markDead/revive loop owns the transition. Remove it
                 // structurally, exactly once, together with any record still pointing at it (belt:
                 // readAdditionalSaveData already removed the constructor's junk record).
-                SlotRecord jr = mob.recordId > 0L ? LEDGER.get(mob.recordId) : null;
+                SlotRecord jr = mob.recordId > 0L ? LEDGER().get(mob.recordId) : null;
                 if (jr != null && jr.body == mob) {
-                    LEDGER.remove(jr.id);
+                    LEDGER().remove(jr.id);
                 }
                 com.hmbre.kill.CompleteRemover.remove(level, mob);
-                LIVE.remove(mob);
+                LIVE().remove(mob);
                 continue;
             }
             // block_duping.md ﾂｧ2: a body whose removalReason was WRITTEN directly while still
@@ -2992,7 +3870,7 @@ public class GenericSparringMob extends Monster {
             // Heal it in place and skip the death judgement for this tick. Without this the frozen
             // test below saw death and revived one body per tick.
             if (mob.healZombie()) {
-                LIVE.add(mob);
+                LIVE().add(mob);
                 SlotRecord healedRec = ensureRecord(level, mob);
                 if (healedRec != null) {
                     synchronized (healedRec) {
@@ -3037,7 +3915,7 @@ public class GenericSparringMob extends Monster {
                     // skip NBT): keep the owner, remove the duplicate structurally. Never
                     // markDead here - the logical dummy is alive.
                     com.hmbre.kill.CompleteRemover.remove(level, mob);
-                    LIVE.remove(mob);
+                    LIVE().remove(mob);
                     continue;
                 }
             }
@@ -3204,9 +4082,9 @@ public class GenericSparringMob extends Monster {
                 if (DeathRegistry.contains(mob)) {
                     if (rec != null) {
                         noteLegitDeletion();
-                        LEDGER.remove(rec.id);
+                        LEDGER().remove(rec.id);
                     }
-                    LIVE.remove(mob);
+                    LIVE().remove(mob);
                     continue;
                 }
                 if (KillEngine.isErasedType(mob)) {
@@ -3214,13 +4092,14 @@ public class GenericSparringMob extends Monster {
                 }
                 boolean youngDeath = now - mob.bornGameTime < YOUNG_DEATH;
                 com.hmbre.kill.CompleteRemover.remove(level, mob);
-                LIVE.remove(mob);
+                LIVE().remove(mob);
                 if (rec == null) {
                     continue;
                 }
                 synchronized (rec) {
                     if (rec.body == mob) {
                         rec.body = null;
+                        tellBodyless(rec, 6);
                     }
                     // Record the death spot the way a killer does (rounded coords of
                     // the dying body). The replacement must be added at a DIFFERENT rounded spot.
@@ -3247,7 +4126,7 @@ public class GenericSparringMob extends Monster {
             }
         }
         if (!anyLive) {
-            com.hmbre.agent.BodyGuard.noteHardenedPresence(!LEDGER.isEmpty());
+            com.hmbre.agent.BodyGuard.noteHardenedPresence(!LEDGER().isEmpty());
         }
         reviveFromLedger(level, now);
     }
@@ -3261,7 +4140,7 @@ public class GenericSparringMob extends Monster {
      * everywhere else). Runs every tick; cheap (one synchronized read per record).
      */
     private static void clearDanglingBodies(ServerLevel level) {
-        for (SlotRecord rec : LEDGER.values()) {
+        for (SlotRecord rec : LEDGER().values()) {
             if (rec.level != level) {
                 continue;
             }
@@ -3269,7 +4148,7 @@ public class GenericSparringMob extends Monster {
             synchronized (rec) {
                 b = rec.body;
             }
-            if (b == null || b.isVisualProxy()) {
+            if (b == null || b.isVisualProxy() || rec.outside) {
                 continue;
             }
             if (b.selfDriven() && !registeredExactly(level, b) && reseatSelfDriven(level, b)) {
@@ -3282,16 +4161,17 @@ public class GenericSparringMob extends Monster {
                 synchronized (rec) {
                     if (rec.body == b) {
                         rec.body = null;
+                        tellBodyless(rec, 7);
                         rec.pending = true;
                         rec.nextSpawnAt = 0L;
                         rec.lifecycle = STATE_RECOVERING;
                         rec.bodylessSinceNanos = System.nanoTime();
                     }
                 }
-                LIVE.remove(b);
+                LIVE().remove(b);
                 continue;
             }
-            if (LIVE.contains(b) && bodyUsableForRelink(level, b)) {
+            if (LIVE().contains(b) && bodyUsableForRelink(level, b)) {
                 continue; // genuinely alive and registered: keep it
             }
             // Not live/registered anywhere: the reference is stale. Clear it and mark this record
@@ -3308,18 +4188,39 @@ public class GenericSparringMob extends Monster {
             synchronized (rec) {
                 if (rec.body == b) {
                     rec.body = null;
+                    tellBodyless(rec, 8);
                     rec.pending = true;
                     rec.nextSpawnAt = 0L;
                     rec.lifecycle = STATE_RECOVERING;
                     rec.bodylessSinceNanos = System.nanoTime();
                 }
             }
-            LIVE.remove(b);
+            LIVE().remove(b);
         }
     }
 
+    /** No new body can be made any more. The last one was given up, but it is put right and goes on. */
+    private static boolean takeBack(ServerLevel level, SlotRecord rec, GenericSparringMob last) {
+        BodyImage i = last == null ? null : BodyImage.of(last);
+        if (i == null || !i.ready() || last.managedEnded && !rec.selfDriven) {
+            return false;
+        }
+        RECONCILED_AWAY().remove(last.getUUID());
+        last.managedEnded = false;
+        synchronized (rec) {
+            linkBody(rec, last);
+        }
+        last.mend();
+        if (last.level() != level) {
+            return false;
+        }
+        goOutside(level, rec, null);
+        standOutside(last);
+        return true;
+    }
+
     private static void reviveFromLedger(ServerLevel level, long now) {
-        if (LEDGER.isEmpty()) {
+        if (LEDGER().isEmpty()) {
             return;
         }
         // Periodic hygiene: a record whose body left LIVE without dying here (chunk unload,
@@ -3327,19 +4228,19 @@ public class GenericSparringMob extends Monster {
         // stale entry and would pin memory forever.
         if (now - lastLedgerSweep >= LEDGER_SWEEP_PERIOD) {
             lastLedgerSweep = now;
-            int before = LEDGER.size();
+            int before = LEDGER().size();
             // Stale = its body left LIVE without dying here. Duplicate = two records pointing at
             // the SAME body (a corrupted recordId made ensure create a second one): keep the
             // LOWEST managed id (the original logical dummy) - recordId corruption cannot fake
             // body identity, so this rule is safe.
             java.util.IdentityHashMap<GenericSparringMob, Long> minId =
                     new java.util.IdentityHashMap<>();
-            for (SlotRecord rec : LEDGER.values()) {
+            for (SlotRecord rec : LEDGER().values()) {
                 GenericSparringMob b;
                 synchronized (rec) {
                     b = rec.body;
                 }
-                if (b == null || !LIVE.contains(b)) {
+                if (b == null || !LIVE().contains(b)) {
                     continue;
                 }
                 Long cur = minId.get(b);
@@ -3347,7 +4248,7 @@ public class GenericSparringMob extends Monster {
                     minId.put(b, rec.id);
                 }
             }
-            java.util.Iterator<SlotRecord> sit = LEDGER.values().iterator();
+            java.util.Iterator<SlotRecord> sit = LEDGER().values().iterator();
             while (sit.hasNext()) {
                 SlotRecord rec = sit.next();
                 GenericSparringMob b;
@@ -3357,7 +4258,7 @@ public class GenericSparringMob extends Monster {
                 if (b == null) {
                     continue;
                 }
-                if (!LIVE.contains(b)) {
+                if (!LIVE().contains(b)) {
                     sit.remove();
                     noteLegitDeletion();
                     continue;
@@ -3368,10 +4269,10 @@ public class GenericSparringMob extends Monster {
                     noteLegitDeletion();
                 }
             }
-            int removed = before - LEDGER.size();
+            int removed = before - LEDGER().size();
             // block_duping_v2.md ﾂｧ3: per-sweep reconcile of already-happened duplication. For each
             // record, keep its recorded body (or the first live candidate) and discard the rest.
-            for (SlotRecord rec : LEDGER.values()) {
+            for (SlotRecord rec : LEDGER().values()) {
                 if (rec.level != level) {
                     continue;
                 }
@@ -3397,7 +4298,7 @@ public class GenericSparringMob extends Monster {
                         rec.pending = false;
                         keep.recordId = rec.id;
                     }
-                    LIVE.add(keep);
+                    LIVE().add(keep);
                 }
                 final GenericSparringMob keptBody = keep;
                 reconcileBodies(level, rec, keptBody);
@@ -3416,7 +4317,7 @@ public class GenericSparringMob extends Monster {
         clearDanglingBodies(level);
 
         boolean anyRevivable = false;
-        for (SlotRecord rec : LEDGER.values()) {
+        for (SlotRecord rec : LEDGER().values()) {
             if (rec.level != level) {
                 continue;
             }
@@ -3430,7 +4331,7 @@ public class GenericSparringMob extends Monster {
         if (!anyRevivable) {
             return;
         }
-        for (SlotRecord rec : LEDGER.values()) {
+        for (SlotRecord rec : LEDGER().values()) {
             if (rec.level != level) {
                 continue;
             }
@@ -3514,16 +4415,23 @@ public class GenericSparringMob extends Monster {
                 sy = sp.getY() + 1.0D;
                 sz = sp.getZ() + 0.5D;
             }
+            if (rec.selfDriven && !rec.outside && previous != null) {
+                noteLoss(level, rec);
+            }
             GenericSparringMob fresh;
             try {
                 // Let the constructor adopt this record directly (no throw-away record, and the
                 // replacement is registered against the SAME logical dummy from the first line).
                 INHERIT_RECORD.set(rec.id);
+                Kinds.mend(type);
                 fresh = type.create(level);
             } catch (Throwable t) {
                 fresh = null;
             } finally {
                 INHERIT_RECORD.remove();
+            }
+            if (fresh == null && rec.selfDriven && takeBack(level, rec, previous)) {
+                continue;
             }
             if (fresh == null) {
                 synchronized (rec) {
@@ -3607,11 +4515,11 @@ public class GenericSparringMob extends Monster {
             try {
                 java.util.UUID assigned;
                 synchronized (rec) {
-                    long gen = GLOBAL_GEN.incrementAndGet();
+                    long gen = GLOBAL_GEN().incrementAndGet();
                     assigned = managedUuid(rec.id, gen);
                     int guard = 0;
                     while (uuidInUse(level, assigned, fresh) && guard++ < 4096) {
-                        assigned = managedUuid(rec.id, GLOBAL_GEN.incrementAndGet());
+                        assigned = managedUuid(rec.id, GLOBAL_GEN().incrementAndGet());
                     }
                     rec.generation = gen;
                     rec.assignedUuid = assigned;
@@ -3634,6 +4542,15 @@ public class GenericSparringMob extends Monster {
             try {
                 com.hmbre.util.ProtectedIds.add(fresh.getUUID());
             } catch (Throwable ignored) {
+            }
+            if (rec.outside) {
+                synchronized (rec) {
+                    linkBody(rec, fresh);
+                    rec.retryCount = 0;
+                    rec.updateNumber++;
+                }
+                standOutside(fresh);
+                continue;
             }
             boolean added;
             boolean viaBypass = false;
@@ -3681,12 +4598,12 @@ public class GenericSparringMob extends Monster {
             boolean accepted = added && (inLookupAfter || inTickAfter);
             if (!accepted) {
                 // Never let a half-registered ghost linger: structural remove + blacklist.
-                RECONCILED_AWAY.add(fresh.getUUID());
+                RECONCILED_AWAY().add(fresh.getUUID());
                 try {
                     com.hmbre.kill.CompleteRemover.remove(level, fresh);
                 } catch (Throwable ignored) {
                 }
-                LIVE.remove(fresh);
+                LIVE().remove(fresh);
                 added = false;
             }
             if (!added && fresh.selfDriven() && !closedDoor) {
@@ -3701,6 +4618,7 @@ public class GenericSparringMob extends Monster {
                 synchronized (rec) {
                     if (rec.body == fresh) {
                         rec.body = null;
+                        tellBodyless(rec, 9);
                     }
                     rec.retryCount++;
                     retry = rec.retryCount;
@@ -3725,7 +4643,7 @@ public class GenericSparringMob extends Monster {
                     rec.nextSpawnAt = now + backoff;
                 }
                 rec.previous = previous;
-                LIVE.remove(fresh);
+                LIVE().remove(fresh);
                 continue;
             }
             synchronized (rec) {
@@ -3734,7 +4652,7 @@ public class GenericSparringMob extends Monster {
                 rec.updateNumber++;
             }
             if (fresh.selfDriven()) {
-                LIVE.add(fresh);
+                LIVE().add(fresh);
                 if (safeY != sy) {
                     fresh.restoreSafePosition();
                     fresh.setOldPosAndRot();
@@ -3751,11 +4669,14 @@ public class GenericSparringMob extends Monster {
      * instead of spawning a duplicate (another mod may clear the ledger every tick).
      */
     /** block_duping_v2.md ﾂｧ3: bodies we removed as duplicates - never re-link/treat them again. */
-    private static final java.util.Set<java.util.UUID> RECONCILED_AWAY =
-            java.util.concurrent.ConcurrentHashMap.newKeySet();
+    private static final long RECONCILED_AWAY_AT = Roll.lay();
+
+    private static Roll<java.util.UUID> RECONCILED_AWAY() {
+        return new Roll<>(RECONCILED_AWAY_AT);
+    }
 
     private static boolean isBlacklisted(GenericSparringMob m) {
-        return m != null && RECONCILED_AWAY.contains(m.getUUID());
+        return m != null && RECONCILED_AWAY().contains(m.getUUID());
     }
 
     /**
@@ -3877,17 +4798,17 @@ public class GenericSparringMob extends Monster {
 
     /** Ledger position of the record that owns this body, or NaN when there is none. */
     private static double recSafeX(GenericSparringMob mob) {
-        SlotRecord rec = mob.recordId > 0L ? LEDGER.get(mob.recordId) : null;
+        SlotRecord rec = mob.recordId > 0L ? LEDGER().get(mob.recordId) : null;
         return rec != null ? rec.x : Double.NaN;
     }
 
     private static double recSafeY(GenericSparringMob mob) {
-        SlotRecord rec = mob.recordId > 0L ? LEDGER.get(mob.recordId) : null;
+        SlotRecord rec = mob.recordId > 0L ? LEDGER().get(mob.recordId) : null;
         return rec != null ? rec.y : Double.NaN;
     }
 
     private static double recSafeZ(GenericSparringMob mob) {
-        SlotRecord rec = mob.recordId > 0L ? LEDGER.get(mob.recordId) : null;
+        SlotRecord rec = mob.recordId > 0L ? LEDGER().get(mob.recordId) : null;
         return rec != null ? rec.z : Double.NaN;
     }
 
@@ -3944,7 +4865,7 @@ public class GenericSparringMob extends Monster {
                         && !isOwnedByAnyRecord(m, rec)) {
                     linkBody(rec, m);
                     rec.retryCount = 0;
-                    LIVE.add(m);
+                    LIVE().add(m);
                     return false;
                 }
             }
@@ -3957,7 +4878,7 @@ public class GenericSparringMob extends Monster {
             if (bodyUsableForRelink(level, m) && !isOwnedByAnyRecord(m, rec)) {
                 linkBody(rec, m);
                 rec.retryCount = 0;
-                LIVE.add(m);
+                LIVE().add(m);
                 return false; // body found: never spawn
             }
         }
@@ -4099,7 +5020,7 @@ public class GenericSparringMob extends Monster {
      */
     private static Census census(ServerLevel level, long recordId) {
         Census c = new Census();
-        SlotRecord rec = recordId > 0L ? LEDGER.get(recordId) : null;
+        SlotRecord rec = recordId > 0L ? LEDGER().get(recordId) : null;
         if (level == null) {
             // Cannot verify anything: UNKNOWN (never "confirmed zero").
             c.complete = false;
@@ -4128,7 +5049,7 @@ public class GenericSparringMob extends Monster {
         }
         // 3) The mod's own LIVE body set.
         try {
-            for (GenericSparringMob m : LIVE) {
+            for (GenericSparringMob m : LIVE()) {
                 if (m.level() == level) {
                     addCensus(c, m, recordId, rec);
                 }
@@ -4281,6 +5202,9 @@ public class GenericSparringMob extends Monster {
 
     /** Records the identity of the body just linked to this record (block_duping_v3.md ﾂｧ1). */
     private static void linkBody(SlotRecord rec, GenericSparringMob body) {
+        if (rec.body != body) {
+            tellBodyless(rec, 11);
+        }
         rec.body = body;
         rec.bodyUuid = body == null ? null : body.getUUID();
         rec.bodyEntityId = body == null ? -1 : body.getId();
@@ -4312,9 +5236,9 @@ public class GenericSparringMob extends Monster {
                 continue;
             }
             // Blacklist BEFORE removing so healZombie/selfHealBodies never re-link this body.
-            RECONCILED_AWAY.add(m.getUUID());
+            RECONCILED_AWAY().add(m.getUUID());
             com.hmbre.kill.CompleteRemover.remove(level, m);
-            LIVE.remove(m);
+            LIVE().remove(m);
         }
     }
 
@@ -4328,7 +5252,7 @@ public class GenericSparringMob extends Monster {
      */
     private static void promoteRestoredToPending(ServerLevel level) {
         long nowNanos = System.nanoTime();
-        for (SlotRecord rec : LEDGER.values()) {
+        for (SlotRecord rec : LEDGER().values()) {
             if (rec.level != level) {
                 continue;
             }
@@ -4366,7 +5290,7 @@ public class GenericSparringMob extends Monster {
                         anyUsable = true;
                         if (!isOwnedByAnyRecord(m, rec)) {
                             linkBody(rec, m);
-                            LIVE.add(m);
+                            LIVE().add(m);
                         }
                         break;
                     }
@@ -4381,7 +5305,7 @@ public class GenericSparringMob extends Monster {
                     // structurally-gone body, does the removal bookkeeping and marks the record
                     // pending, so the normal revive loop can run.
                     for (GenericSparringMob m : c.bodies) {
-                        LIVE.add(m);
+                        LIVE().add(m);
                     }
                     continue;
                 }
@@ -4407,7 +5331,7 @@ public class GenericSparringMob extends Monster {
                                                     double x, double y, double z, double radius) {
         // 1) Slab reference.
         try {
-            int count = Math.min(com.hmbre.agent.VerifySlab.count,
+            int count = Math.min(com.hmbre.agent.VerifySlab.count(),
                     com.hmbre.agent.VerifySlab.CAPACITY);
             for (int i = 0; i < count; i++) {
                 Object o = com.hmbre.agent.VerifySlab.body(i);
@@ -4480,7 +5404,7 @@ public class GenericSparringMob extends Monster {
 
     /** Ownership check ignoring {@code except} (the record currently being reconciled). */
     private static boolean isOwnedByAnyRecord(GenericSparringMob mob, SlotRecord except) {
-        for (SlotRecord rec : LEDGER.values()) {
+        for (SlotRecord rec : LEDGER().values()) {
             if (rec == except) {
                 continue;
             }
@@ -4523,7 +5447,7 @@ public class GenericSparringMob extends Monster {
                     continue;
                 }
                 com.hmbre.kill.CompleteRemover.remove(level, m);
-                LIVE.remove(m);
+                LIVE().remove(m);
                 removed++;
             }
         } catch (Throwable ignored) {
@@ -4539,7 +5463,7 @@ public class GenericSparringMob extends Monster {
         if (m.recordId > 0L) {
             return m.recordId;
         }
-        for (SlotRecord rec : LEDGER.values()) {
+        for (SlotRecord rec : LEDGER().values()) {
             synchronized (rec) {
                 if (rec.body == m) {
                     return rec.id;
@@ -4829,6 +5753,10 @@ public class GenericSparringMob extends Monster {
      */
     @Override
     public void remove(RemovalReason reason) {
+        if (!this.managedEnded && this.isAddedToWorld && !DeathRegistry.contains(this) && pretends(this, reason)) {
+            onRemovalRefused("Entity.remove()");
+            return;
+        }
         if (this.level().isClientSide || allowedRemoval(reason)) {
             // A legitimately unloading/dimension-moving body is saved to disk and comes back
             // as a FRESH instance when the chunk reloads (the constructor re-registers it).
@@ -4845,12 +5773,13 @@ public class GenericSparringMob extends Monster {
                 if (this.hasSafePos || sanePosition(this.getX(), this.getY(), this.getZ())) {
                     if (this.level().hasChunkAt(
                             net.minecraft.core.BlockPos.containing(px, py, pz))) {
-                        SlotRecord rec = this.recordId > 0L ? LEDGER.get(this.recordId) : null;
+                        SlotRecord rec = this.recordId > 0L ? LEDGER().get(this.recordId) : null;
                         if (rec != null) {
-                            long now = HMB_TICK.get();
+                            long now = HMB_TICK().get();
                             synchronized (rec) {
                                 if (rec.body == this) {
                                     rec.body = null;
+                                    tellBodyless(rec, 10);
                                 }
                                 rec.pending = true;
                                 rec.lastKillTime = now;
@@ -4861,7 +5790,7 @@ public class GenericSparringMob extends Monster {
                         }
                     }
                 }
-                LIVE.remove(this);
+                LIVE().remove(this);
             }
             super.remove(reason);
         }
